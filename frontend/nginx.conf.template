@@ -1,0 +1,56 @@
+resolver ${NGINX_RESOLVER} valid=10s ipv6=off;
+
+server {
+    listen 8080;
+    server_name _;
+    server_tokens off;
+
+    root /usr/share/nginx/html;
+    index index.html;
+
+    add_header X-Content-Type-Options nosniff always;
+
+    location = /healthz {
+        access_log off;
+        default_type text/plain;
+        return 200 "ok\n";
+    }
+
+    # Probes and metrics are internal to the cluster/compose network.
+    location ~ ^/(livez|readyz|metrics)$ {
+        return 404;
+    }
+
+    location = /stream.mjpg {
+        set $core http://${CORE_UPSTREAM};
+        proxy_pass $core;
+        proxy_http_version 1.1;
+        proxy_set_header Connection "";
+        proxy_buffering off;
+        proxy_cache off;
+        proxy_read_timeout 1h;
+    }
+
+    location ~ ^/(api/|snapshot\.jpg$|recordings/) {
+        set $core http://${CORE_UPSTREAM};
+        proxy_pass $core;
+        proxy_http_version 1.1;
+        proxy_set_header Connection "";
+        proxy_set_header Range $http_range;
+        proxy_set_header If-Range $http_if_range;
+        proxy_buffering off;
+        proxy_read_timeout 60s;
+    }
+
+    location / {
+        try_files $uri =404;
+        add_header Cache-Control "no-cache" always;
+        add_header X-Content-Type-Options nosniff always;
+    }
+
+    location /assets/ {
+        try_files $uri =404;
+        add_header Cache-Control "public, max-age=86400" always;
+        add_header X-Content-Type-Options nosniff always;
+    }
+}

@@ -1,0 +1,71 @@
+# smartlab-app
+
+Camera RTSP monitoring for the SmartLab room: live view, YOLO people counting through an HTTP API, occupancy history and 72-hour video playback.
+
+```
+smartlab-app/
+├── relay (compose) # MediaMTX: the only client of the camera; core and recorder read rtsp://relay:8554/cam
+├── frontend/      # HTML/CSS/JS + Nginx (port 8080), proxies the API to core
+├── backend/       # core: RTSP capture, YOLO API client, MJPEG/HTTP API, SQLite history (port 5044)
+├── recorder/      # FFmpeg ~30 s MP4 clips, 72 h retention (own RTSP connection)
+├── ops/           # backup.sh, restore-check.sh, smoke.sh
+├── tests/         # unit tests
+├── .github/workflows/
+├── .env.example
+├── .dockerignore
+└── compose.yaml
+```
+
+## Run locally
+
+```bash
+cp .env.example .env      # fill in CAMERA_RTSP_URL, YOLO_API_URL, YOLO_API_KEY
+docker compose config --quiet
+docker compose up -d --build
+docker compose ps
+docker compose logs --tail=60 core recorder
+ops/smoke.sh              # expects camera_online=true and inference_state=running
+```
+
+Open http://localhost:8080. A clip appears about 30 s after the recorder starts.
+
+## Configuration (`.env`, never committed)
+
+| Variable | Used by | Meaning |
+|---|---|---|
+| `CAMERA_RTSP_URL` | core, recorder | RTSP URL, credentials included |
+| `YOLO_API_URL` | core | e.g. `http://192.168.20.150:7474/v1/detect` |
+| `YOLO_API_KEY` | core | Bearer key for the YOLO API |
+| `YOLO_API_TIMEOUT` | core | Seconds to wait per call (default 2) |
+| `INFERENCE_FPS` | core | Max frames/s sent to YOLO, `0 < n <= 10` (default 2) |
+| `DATABASE_PATH` | core | Set in `compose.yaml` to `/data/history/history.sqlite3` |
+| `RECORDING_PATH` | core, recorder | Set in `compose.yaml` to `/data/recordings` |
+
+## Camera access
+
+The camera accepts one RTSP client at a time (a second one gets `453 Not Enough Bandwidth`), so the `relay` service is the only one that connects to `CAMERA_RTSP_URL`; core and recorder read from the relay.
+
+The Docker host must be able to reach the camera. If it can't (for example a VM outside the camera LAN), forward the port through a machine that can, then point `.env` at the host's Docker gateway:
+
+```bash
+ssh -N -L 0.0.0.0:8554:<camera-ip>:554 <user>@<lan-host> &
+# .env
+CAMERA_RTSP_URL=rtsp://<user>:<password>@172.17.0.1:8554/Streaming/Channels/1
+```
+
+Alternatively connect the host to OpenVPN with a route to the camera subnet; containers reach it through the host's NAT.
+
+## YOLO API contract
+
+`POST` the raw `image/jpeg` body with `Authorization: Bearer <key>`. The response contains `boxes[]` with `xyxy`, `confidence` and `class_id`, plus `count` and `inference_ms`. Core downsizes frames to 1280 px wide before sending and maps boxes back to the source resolution. If the API fails, video continues, the state becomes `degraded`, the count is `null` and calls are retried with back-off; the recorder is unaffected.
+
+## HTTP routes
+
+Served through Nginx on 8080: `/`, `/api/status`, `/api/history[/meta|/rows|/export.csv]`, `/api/recordings`, `/recordings/<start>-<end>.mp4` (Range supported), `/stream.mjpg`, `/snapshot.jpg`. `/livez`, `/readyz` and `/metrics` exist on core:5044 only and return 404 through Nginx.
+
+## Tests
+
+```bash
+pip install -r backend/requirements.txt
+PYTHONPATH=backend python -m unittest discover -s tests -v
+```

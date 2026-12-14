@@ -1,0 +1,59 @@
+name: smartlab
+
+services:
+  web:
+    build:
+      context: .
+      dockerfile: frontend/Dockerfile
+    ports:
+      - "8080:8080"
+    depends_on:
+      core:
+        condition: service_started
+    restart: unless-stopped
+
+  # The camera accepts a single RTSP client, so only the relay connects to it.
+  relay:
+    image: bluenviron/mediamtx:1.9.3
+    environment:
+      MTX_PATHS_CAM_SOURCE: ${CAMERA_RTSP_URL:?set CAMERA_RTSP_URL in .env}
+      MTX_PATHS_CAM_RTSPTRANSPORT: tcp
+      MTX_RTMP: "no"
+      MTX_HLS: "no"
+      MTX_WEBRTC: "no"
+      MTX_SRT: "no"
+    restart: unless-stopped
+
+  core:
+    build:
+      context: .
+      dockerfile: backend/Dockerfile
+    env_file: .env
+    depends_on:
+      - relay
+    environment:
+      CAMERA_RTSP_URL: rtsp://relay:8554/cam
+      DATABASE_PATH: /data/history/history.sqlite3
+      RECORDING_PATH: /data/recordings
+    volumes:
+      - history:/data/history
+      - recordings:/data/recordings:ro
+    restart: unless-stopped
+
+  recorder:
+    build:
+      context: .
+      dockerfile: recorder/Dockerfile
+    env_file: .env
+    depends_on:
+      - relay
+    environment:
+      CAMERA_RTSP_URL: rtsp://relay:8554/cam
+      RECORDING_PATH: /data/recordings
+    volumes:
+      - recordings:/data/recordings
+    restart: unless-stopped
+
+volumes:
+  history:
+  recordings:

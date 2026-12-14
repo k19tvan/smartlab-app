@@ -1,0 +1,206 @@
+<!doctype html>
+<html lang="vi" data-theme="dark">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#080e18">
+  <meta name="description" content="Quan sát camera phòng CLB và theo dõi số người hiện diện trực tiếp cùng SmartLab.">
+  <title>SmartLab — Trung tâm giám sát</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 40 40'%3E%3Crect width='40' height='40' rx='12' fill='%23080e18'/%3E%3Cpath d='M12 13h16v14H12z' fill='none' stroke='%234de0ed' stroke-width='3'/%3E%3Ccircle cx='20' cy='20' r='4' fill='%234de0ed'/%3E%3C/svg%3E">
+  <link rel="preload" href="assets/manrope.ttf" as="font" type="font/ttf" crossorigin>
+  <script>try { const theme = localStorage.getItem("smartlab-theme"); if (theme === "light" || theme === "dark") document.documentElement.dataset.theme = theme; } catch {}</script>
+  <link rel="stylesheet" href="viewer.css">
+  <script src="assets/echarts.min.js" defer></script>
+  <script src="playback.js" defer></script>
+  <script src="viewer.js" defer></script>
+  <script src="history.js" defer></script>
+</head>
+<body>
+  <a class="skip-link" href="#main">Chuyển đến nội dung chính</a>
+  <svg class="icon-library" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+    <symbol id="i-camera" viewBox="0 0 24 24"><rect x="3" y="6" width="18" height="14" rx="3"/><path d="m8 6 1-3h6l1 3"/><circle cx="12" cy="13" r="3.5"/></symbol>
+    <symbol id="i-grid" viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></symbol>
+    <symbol id="i-chart" viewBox="0 0 24 24"><path d="M4 3v17h17M8 14l4-5 4 3 5-7"/></symbol>
+    <symbol id="i-help" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M9.5 9a2.5 2.5 0 0 1 5 0c0 2-2.5 2-2.5 4m0 3h.01"/></symbol>
+    <symbol id="i-arrow" viewBox="0 0 24 24"><path d="m9 6 6 6-6 6"/></symbol>
+    <symbol id="i-pause" viewBox="0 0 24 24"><path d="M8 5v14M16 5v14"/></symbol>
+    <symbol id="i-play" viewBox="0 0 24 24"><path d="m8 4 12 8-12 8Z"/></symbol>
+    <symbol id="i-expand" viewBox="0 0 24 24"><path d="M8 3H3v5m13-5h5v5M3 16v5h5m13-5v5h-5"/></symbol>
+    <symbol id="i-download" viewBox="0 0 24 24"><path d="M12 3v12m-5-5 5 5 5-5M4 15v5h16v-5"/></symbol>
+    <symbol id="i-refresh" viewBox="0 0 24 24"><path d="M20 7v5h-5M4 17v-5h5"/><path d="M6.1 6.1A8 8 0 0 1 20 12M4 12a8 8 0 0 0 13.9 5.9"/></symbol>
+    <symbol id="i-people" viewBox="0 0 24 24"><circle cx="9" cy="7" r="3"/><path d="M3 21v-2a6 6 0 0 1 12 0v2m2-17a3 3 0 0 1 0 6m1 5a5 5 0 0 1 3 4v2"/></symbol>
+    <symbol id="i-signal" viewBox="0 0 24 24"><path d="M4 20v-4m5 4v-8m5 8V8m5 12V4"/></symbol>
+    <symbol id="i-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></symbol>
+    <symbol id="i-close" viewBox="0 0 24 24"><path d="m6 6 12 12M6 18 18 6"/></symbol>
+    <symbol id="i-info" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 11v6m0-10h.01"/></symbol>
+    <symbol id="i-sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.4 1.4m11.2 11.2L19 19M5 19l1.4-1.4M17.6 6.4 19 5"/></symbol>
+    <symbol id="i-moon" viewBox="0 0 24 24"><path d="M20.5 14A8.5 8.5 0 0 1 10 3.5 8.5 8.5 0 1 0 20.5 14Z"/></symbol>
+    <symbol id="i-table" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 10h18M3 15h18M11 4v16"/></symbol>
+    <symbol id="i-cpu" viewBox="0 0 24 24"><rect x="6" y="6" width="12" height="12" rx="2"/><path d="M9 2v4m6-4v4M9 18v4m6-4v4M2 9h4m-4 6h4m12-6h4m-4 6h4"/><path d="M10 10h4v4h-4Z"/></symbol>
+  </svg>
+  <div class="app-shell">
+    <aside class="sidebar" aria-label="Điều hướng SmartLab">
+      <a class="brand" href="?tab=camera" data-page="camera" aria-label="SmartLab, camera trực tiếp">
+        <span class="brand-mark" aria-hidden="true"><svg viewBox="0 0 32 32"><path d="M11 4H4v7m17-7h7v7M4 21v7h7m17-7v7h-7"/><path d="m16 8 7 4v8l-7 4-7-4v-8Z"/><circle cx="16" cy="16" r="3"/></svg></span>
+        <span class="brand-name" translate="no">SmartLab<span>Vision Console</span></span>
+      </a>
+      <div class="workspace-switch">
+        <span class="workspace-icon"><svg class="icon" aria-hidden="true"><use href="#i-grid"/></svg></span>
+        <span>Phòng CLB<small>Camera 01</small></span>
+        <span class="workspace-dot" id="workspaceDot" aria-hidden="true"></span>
+      </div>
+      <nav class="navigation" aria-label="Điều hướng chính">
+        <p class="nav-caption">Không gian làm việc</p>
+        <a class="nav-item active" href="?tab=camera" data-page="camera" aria-current="page" title="Camera trực tiếp" aria-label="Camera trực tiếp"><svg class="icon" aria-hidden="true"><use href="#i-camera"/></svg><span>Camera trực tiếp</span><span class="nav-count">1</span></a>
+        <a class="nav-item" href="?tab=analytics" data-page="analytics" title="Phân tích hiện diện" aria-label="Phân tích hiện diện"><svg class="icon" aria-hidden="true"><use href="#i-chart"/></svg><span>Phân tích hiện diện</span></a>
+        <a class="nav-item" href="?tab=playback" data-page="playback" title="Xem lại" aria-label="Xem lại"><svg class="icon" aria-hidden="true"><use href="#i-clock"/></svg><span>Xem lại</span></a>
+        <button class="nav-item" id="help" type="button" aria-label="Hướng dẫn sử dụng"><svg class="icon" aria-hidden="true"><use href="#i-help"/></svg><span>Hướng dẫn sử dụng</span></button>
+      </nav>
+      <div class="sidebar-bottom">
+        <div class="session-clock"><span><svg class="icon" aria-hidden="true"><use href="#i-clock"/></svg> Phiên xem hiện tại</span><strong id="sessionDuration">00:00:00</strong><p id="sessionLabel">Đang kết nối camera</p></div>
+        <div class="sidebar-signature"><span class="signature-mark" aria-hidden="true">S</span><span>SmartLab Vision<small>Giám sát hiện diện</small></span></div>
+      </div>
+    </aside>
+
+    <div class="workspace">
+      <header class="topbar">
+        <div class="breadcrumb"><span>Phòng CLB</span><svg class="icon" aria-hidden="true"><use href="#i-arrow"/></svg><span id="breadcrumbPage">Camera trực tiếp</span></div>
+        <div class="topbar-actions">
+          <div class="topbar-clock"><svg class="icon" aria-hidden="true"><use href="#i-clock"/></svg><time id="clock"></time><span class="timezone">GMT+7</span></div>
+          <button class="icon-button theme-toggle" id="themeToggle" type="button" aria-label="Chuyển sang giao diện sáng" aria-pressed="true" title="Chuyển giao diện sáng / tối"><svg class="icon" aria-hidden="true"><use id="themeIcon" href="#i-sun"/></svg></button>
+        </div>
+      </header>
+      <main id="main" tabindex="-1">
+        <nav class="page-tabs" aria-label="Chọn tab">
+          <a href="?tab=camera" data-page="camera" aria-current="page" class="active"><svg class="icon" aria-hidden="true"><use href="#i-camera"/></svg><span>Camera trực tiếp</span></a>
+          <a href="?tab=analytics" data-page="analytics"><svg class="icon" aria-hidden="true"><use href="#i-chart"/></svg><span>Phân tích hiện diện</span></a>
+          <a href="?tab=playback" data-page="playback"><svg class="icon" aria-hidden="true"><use href="#i-clock"/></svg><span>Xem lại</span></a>
+        </nav>
+        <section class="page-heading" aria-labelledby="page-title">
+          <div><h1 id="page-title">Camera trực tiếp</h1><p id="pageDescription">Quan sát phòng CLB, số người và trạng thái nhận diện.</p></div>
+          <div class="heading-status" id="cameraHeadingStatus"><div class="connection-badge" id="status" role="status"><span class="status-dot"></span><span id="statusText">Đang kết nối…</span></div><span>Phòng CLB <i aria-hidden="true"></i> Camera 01</span></div>
+        </section>
+        <section class="page-content" id="cameraPage" aria-label="Camera trực tiếp">
+          <div class="connection-notice" id="connectionNotice" hidden><svg class="icon" aria-hidden="true"><use href="#i-info"/></svg><p id="noticeText" role="status"></p><button class="button button-secondary" id="noticeReconnect" type="button">Kết nối lại</button></div>
+
+          <div class="monitor-layout" id="live">
+            <section class="camera-panel" aria-labelledby="camera-title">
+              <header class="panel-heading camera-heading">
+                <div class="camera-identity"><span class="camera-icon"><svg class="icon" aria-hidden="true"><use href="#i-camera"/></svg></span><div><h2 id="camera-title">Phòng CLB</h2><p>Camera 01 <span class="separator">/</span> Góc nhìn toàn phòng</p></div></div>
+                <span class="feed-badge" id="cameraBadge"><span class="status-dot"></span><span id="cameraBadgeText">Đang kết nối</span></span>
+              </header>
+              <div class="viewer" id="viewer" aria-label="Video trực tiếp của phòng CLB">
+                <div class="placeholder" id="placeholder"><span class="placeholder-icon"><svg class="icon" aria-hidden="true"><use href="#i-camera"/></svg></span><strong id="placeholderTitle">Đang kết nối camera</strong><p id="placeholderText">Hình ảnh trực tiếp sẽ xuất hiện sau ít giây.</p></div>
+                <img id="feed" class="hidden" fetchpriority="high" alt="Camera phòng CLB; khung xanh đánh dấu người được phát hiện" width="1280" height="724">
+                <div class="frame-brackets" aria-hidden="true"><i></i><i></i><i></i><i></i></div>
+                <span class="video-live" id="liveBadge"><span class="status-dot"></span><span id="liveText">Đang kết nối</span></span>
+                <button class="video-expand icon-button" id="videoFullscreen" type="button" aria-label="Xem video toàn màn hình" title="Xem toàn màn hình"><svg class="icon" aria-hidden="true"><use href="#i-expand"/></svg></button>
+              </div>
+              <div class="camera-toolbar">
+                <div class="playback-controls"><button class="button button-primary" id="pause" type="button" aria-pressed="false"><svg class="icon" aria-hidden="true"><use id="pauseIcon" href="#i-pause"/></svg><span id="pauseText">Tạm dừng</span></button><button class="icon-button" id="reconnect" type="button" aria-label="Kết nối lại hình ảnh camera" title="Kết nối lại hình ảnh"><svg class="icon" aria-hidden="true"><use href="#i-refresh"/></svg></button><span class="toolbar-detection"><i class="detection-key" aria-hidden="true"></i>Nhận diện người</span></div>
+                <div class="view-actions"><button class="icon-button" id="fullscreen" type="button" aria-label="Xem video toàn màn hình" title="Toàn màn hình"><svg class="icon" aria-hidden="true"><use href="#i-expand"/></svg></button><a class="button button-secondary" id="download" href="snapshot.jpg" download="smartlab-detection.jpg" aria-disabled="true"><svg class="icon" aria-hidden="true"><use href="#i-download"/></svg><span>Tải ảnh</span></a></div>
+              </div>
+              <dl class="source-meta">
+                <div><svg class="icon" aria-hidden="true"><use href="#i-grid"/></svg><dt>Độ phân giải</dt><dd id="resolution">—</dd></div>
+                <div><svg class="icon" aria-hidden="true"><use href="#i-signal"/></svg><dt>Nguồn video</dt><dd><span id="sourceFps">—</span><span class="unit">FPS</span></dd></div>
+                <div><svg class="icon" aria-hidden="true"><use href="#i-clock"/></svg><dt>Ảnh gần nhất</dt><dd><span id="age">—</span><span class="unit">giây trước</span></dd></div>
+              </dl>
+              <div class="camera-caption"><span>Khung xanh đánh dấu người được phát hiện</span><span>Không có âm thanh</span></div>
+            </section>
+
+            <aside class="summary-column" aria-label="Hiện diện và tình trạng nhận diện">
+              <section class="presence-panel" aria-labelledby="presence-title">
+                <header><h2 id="presence-title">Hiện diện lúc này</h2><span class="presence-badge" id="presenceBadge">Đang chờ</span></header>
+                <div class="presence-display">
+                  <div class="presence-value"><strong id="count">—</strong><span>người</span></div>
+                  <svg class="presence-glyph" viewBox="0 0 88 88" aria-hidden="true"><path class="glyph-orbit" d="M44 3a41 41 0 1 1-29 12"/><path class="glyph-guide" d="M44 0v13m0 62v13M0 44h13m62 0h13"/><path class="glyph-frame" d="M29 21h-8v8m38-8h8v8M21 59v8h8m38-8v8h-8"/><circle cx="44" cy="36" r="8"/><path d="M30 59v-5c0-14 28-14 28 0v5"/></svg>
+                </div>
+                <p class="presence-description" id="presenceDescription">Đang chờ kết quả nhận diện</p>
+                <div class="mini-trend"><div><span>60 giây gần nhất trên tab</span><svg class="icon" aria-hidden="true"><use href="#i-chart"/></svg></div><svg id="presenceTrend" viewBox="0 0 256 48" preserveAspectRatio="none" role="img" aria-label="Đang thu thập dữ liệu hiện diện"></svg></div>
+                <div class="median-row"><span>Trung vị 5 giây<button class="small-info" id="medianHelp" type="button" aria-label="Trung vị 5 giây có nghĩa là gì?" title="Giải thích trung vị 5 giây"><svg class="icon" aria-hidden="true"><use href="#i-info"/></svg></button></span><strong><span id="median">—</span><small>người</small></strong></div>
+                <p class="observation-time"><span class="status-dot"></span><span id="observed">Chưa có dữ liệu mới</span></p>
+              </section>
+              <section class="health-panel" aria-labelledby="health-title">
+                <header><h2 id="health-title">Luồng nhận diện</h2><span class="health-icon" id="healthIcon"><svg class="icon" aria-hidden="true"><use href="#i-cpu"/></svg></span></header>
+                <div class="model-note"><span class="model-chip" id="model" translate="no">YOLO26x</span><span class="model-state" id="modelState">Đang chờ</span></div>
+                <dl class="health-details"><div><dt>Tốc độ nhận diện</dt><dd><span id="inferFps">—</span><span class="unit">FPS</span></dd></div><div><dt>Thời gian xử lý</dt><dd><span id="latency">—</span><span class="unit">ms</span></dd></div></dl>
+                <div class="fps-meter" aria-hidden="true"><span id="fpsMeter"></span></div><p class="fps-caption">Giới hạn <span id="inferenceLimit">—</span> FPS</p>
+                <div class="pipeline" aria-label="Trạng thái các bước xử lý"><span id="cameraNode"><svg class="icon" aria-hidden="true"><use href="#i-camera"/></svg><small>Camera</small></span><i aria-hidden="true"></i><span id="modelNode"><svg class="icon" aria-hidden="true"><use href="#i-cpu"/></svg><small>Nhận diện</small></span><i aria-hidden="true"></i><span id="displayNode"><svg class="icon" aria-hidden="true"><use href="#i-grid"/></svg><small>Hiển thị</small></span></div>
+                <p class="signal-line"><span>Tín hiệu camera</span><strong id="signal">Đang kết nối</strong></p>
+              </section>
+            </aside>
+          </div>
+
+        </section>
+
+        <section class="page-content" id="playbackPage" aria-label="Xem lại camera" hidden>
+          <form id="playbackForm" class="playback-controls">
+            <label for="playbackTime">Thời điểm (giờ Việt Nam)</label>
+            <input id="playbackTime" type="datetime-local" step="1" required>
+            <button class="button" type="submit">Xem thời điểm này</button>
+            <button class="button" type="button" id="latestClip">Đoạn mới nhất</button>
+          </form>
+          <p id="playbackState" role="status"></p>
+          <video id="archiveVideo" controls playsinline preload="metadata" aria-label="Video camera đã ghi"></video>
+        </section>
+        <section class="page-content" id="analyticsPage" aria-label="Phân tích hiện diện" hidden>
+          <section class="history-section" id="activity" aria-labelledby="activity-title">
+            <header class="history-heading">
+              <div class="history-title"><span class="history-icon"><svg class="icon" aria-hidden="true"><use href="#i-chart"/></svg></span><div><h2 id="activity-title">Lịch sử hiện diện</h2><p id="archiveInfo">Đang đọc lịch sử đã lưu…</p></div></div>
+              <div class="history-heading-actions"><span class="archive-status" id="archiveStatus" role="status"><i class="status-dot"></i><span id="archiveStatusText">Đang kết nối</span></span><a class="button button-secondary" id="exportCsv" href="api/history/export.csv" aria-disabled="true"><svg class="icon" aria-hidden="true"><use href="#i-download"/></svg><span>Xuất CSV gốc</span></a></div>
+            </header>
+            <div class="history-controls">
+              <label>Khoảng thời gian<select id="historyRange" name="historyRange"><option value="15m">15 phút gần nhất</option><option value="1h" selected>1 giờ gần nhất</option><option value="24h">24 giờ gần nhất</option><option value="7d">7 ngày gần nhất</option><option value="30d">30 ngày gần nhất</option><option value="all">Toàn bộ lịch sử</option><option value="custom">Chọn ngày / giờ</option></select></label>
+              <label>Kiểu biểu đồ<select id="chartType" name="chartType"><option value="smooth" selected>Đường cong</option><option value="line">Đường thẳng</option><option value="step">Bậc thang</option><option value="area">Biểu đồ vùng</option><option value="bar">Biểu đồ cột</option></select></label>
+              <label>Đường xu hướng<select id="averageWindow" name="averageWindow"><option value="0">Không hiển thị</option><option value="5" selected>TB trượt 5 điểm</option><option value="15">TB trượt 15 điểm</option></select></label>
+              <div class="history-refresh"><button class="button button-secondary" id="followHistory" type="button" aria-pressed="true"><svg class="icon" aria-hidden="true"><use href="#i-pause"/></svg><span id="followHistoryText">Đang cập nhật</span></button><button class="icon-button" id="refreshHistory" type="button" aria-label="Làm mới lịch sử" title="Làm mới lịch sử"><svg class="icon" aria-hidden="true"><use href="#i-refresh"/></svg></button></div>
+            </div>
+            <form class="custom-range" id="customRange" hidden>
+              <label>Từ ngày / giờ<input id="rangeStart" type="datetime-local" step="1" required></label>
+              <label>Đến ngày / giờ<input id="rangeEnd" type="datetime-local" step="1" required></label>
+              <button class="button button-primary" type="submit">Áp dụng</button><span>Giờ Việt Nam · GMT+7</span><p id="rangeError" role="alert" hidden></p>
+            </form>
+            <div class="history-window"><span id="historyRangeLabel">Đang tải khoảng thời gian…</span><span id="historyUpdated">Chưa có dữ liệu</span></div>
+            <div class="history-error" id="historyError" role="status" hidden></div>
+            <dl class="history-metrics">
+              <div><dt>Trung bình</dt><dd><strong id="historyMean">—</strong><span>người</span></dd><dd class="metric-caption">Trên quan sát hợp lệ</dd></div>
+              <div><dt>Cao nhất</dt><dd><strong id="historyPeak">—</strong><span>người</span></dd><dd class="metric-caption">Thấp nhất <span id="historyMin">—</span> người</dd></div>
+              <div><dt>Thời gian có người</dt><dd><strong id="occupiedDuration">—</strong></dd><dd class="metric-caption" id="occupiedRatio">Chưa có quan sát hợp lệ</dd></div>
+              <div><dt>Tổng người-phút</dt><dd><strong id="personMinutes">—</strong></dd><dd class="metric-caption">Tích lũy trên dữ liệu hợp lệ</dd></div>
+              <div><dt>Độ phủ dữ liệu</dt><dd><strong id="historyCoverage">—</strong><span>%</span></dd><dd class="metric-caption" id="unknownDuration">Đang tính thời gian thiếu</dd></div>
+              <div><dt>Quan sát hợp lệ</dt><dd><strong id="historySamples">—</strong></dd><dd class="metric-caption" id="recordedSamples">Mỗi quan sát = 1 giây</dd></div>
+            </dl>
+            <div class="history-chart-panel">
+              <div class="history-chart-heading"><div class="view-switch" role="group" aria-label="Cách xem lịch sử"><button id="chartView" type="button" aria-pressed="true" aria-controls="chartWrap"><svg class="icon" aria-hidden="true"><use href="#i-chart"/></svg> Biểu đồ</button><button id="tableView" type="button" aria-pressed="false" aria-controls="dataPanel"><svg class="icon" aria-hidden="true"><use href="#i-table"/></svg> Dữ liệu gốc</button></div><div class="chart-actions"><button class="icon-button" id="zoomIn" type="button" aria-label="Phóng to biểu đồ" title="Phóng to">+</button><button class="icon-button" id="zoomOut" type="button" aria-label="Thu nhỏ biểu đồ" title="Thu nhỏ">−</button><button class="button button-secondary" id="resetZoom" type="button">Toàn khoảng</button><button class="icon-button" id="exportChart" type="button" aria-label="Tải ảnh PNG của biểu đồ" title="Tải biểu đồ PNG"><svg class="icon" aria-hidden="true"><use href="#i-download"/></svg></button></div></div>
+              <p class="chart-resolution" id="chartResolution">Đang xác định độ phân giải dữ liệu…</p>
+              <p class="sr-only" id="chartInstructions">Dùng mũi tên trái, phải để đọc điểm. Phím cộng hoặc trừ để thu phóng, Home để đặt lại. Chọn Dữ liệu gốc để đọc bảng.</p>
+              <div class="history-chart-wrap" id="chartWrap"><div id="historyChart" class="history-chart" tabindex="0" role="img" aria-describedby="chartInstructions" aria-label="Biểu đồ lịch sử hiện diện"></div><div class="chart-empty" id="chartEmpty"><svg class="icon" aria-hidden="true"><use href="#i-chart"/></svg><span id="chartEmptyText">Đang tải lịch sử…</span></div><output class="sr-only" id="chartAnnouncement" aria-live="polite"></output></div>
+              <div class="data-panel" id="dataPanel" tabindex="0" aria-label="Bảng lịch sử gốc, có thể cuộn ngang" hidden><table><caption class="sr-only">Lịch sử gốc theo giây, thời gian Việt Nam, mới nhất trước</caption><thead><tr><th scope="col">Thời gian (GMT+7)</th><th scope="col">Số người</th><th scope="col">Trung vị 5 giây</th><th scope="col">Trạng thái</th><th scope="col">Nguồn</th></tr></thead><tbody id="dataRows"></tbody></table><p class="table-empty" id="tableEmpty">Đang tải dữ liệu…</p></div>
+              <div class="table-pagination" id="tablePagination" hidden><span id="tablePageLabel">Trang 1</span><div><button class="button button-secondary" id="previousPage" type="button" disabled>Trang trước</button><button class="button button-secondary" id="nextPage" type="button" disabled>Trang sau</button></div></div>
+              <div class="history-chart-note"><svg class="icon" aria-hidden="true"><use href="#i-info"/></svg><p id="plotExplanation">Đường cong nối mượt các điểm đã quan sát; không phải dự báo. Khoảng không có dữ liệu được để trống.</p></div>
+            </div>
+            <div class="analytics-grid">
+              <section class="analysis-card" aria-labelledby="hourlyTitle"><header><h3 id="hourlyTitle">Nhịp hoạt động theo giờ</h3><p>Trung bình và cao nhất theo giờ Việt Nam trong khoảng đã chọn.</p></header><div id="hourlyChart" class="secondary-chart" role="img" aria-label="Số người trung bình và cao nhất theo 24 giờ trong ngày"></div><details class="chart-data"><summary>Xem bảng theo giờ</summary><div class="analysis-table-scroll" tabindex="0"><table><caption class="sr-only">Tổng hợp theo giờ Việt Nam</caption><thead><tr><th scope="col">Giờ</th><th scope="col">Trung bình</th><th scope="col">Cao nhất</th><th scope="col">Giây hợp lệ</th></tr></thead><tbody id="hourlyRows"></tbody></table></div></details></section>
+              <section class="analysis-card" aria-labelledby="distributionTitle"><header><h3 id="distributionTitle">Phân bố số người</h3><p>Thời lượng quan sát ở từng mức số người; chỉ tính dữ liệu hợp lệ.</p></header><div id="distributionChart" class="secondary-chart" role="img" aria-label="Phân bố thời lượng theo số người hiện diện"></div><details class="chart-data"><summary>Xem bảng phân bố</summary><div class="analysis-table-scroll" tabindex="0"><table><caption class="sr-only">Phân bố số người</caption><thead><tr><th scope="col">Số người</th><th scope="col">Thời lượng</th><th scope="col">Tỷ lệ</th></tr></thead><tbody id="distributionRows"></tbody></table></div></details></section>
+            </div>
+            <section class="analysis-card heatmap-panel" aria-labelledby="heatmapTitle"><header><h3 id="heatmapTitle">Bản đồ hiện diện theo tuần</h3><p>Trung bình theo thứ và giờ trong khoảng đã chọn. Ô trống là chưa có dữ liệu.</p></header><p class="heatmap-hint">Cuộn ngang bản đồ để xem đủ 24 giờ trong ngày →</p><div class="heatmap-scroll" tabindex="0" aria-label="Bản đồ nhiệt có thể cuộn ngang"><div id="heatmapChart" class="heatmap-chart" role="img" aria-label="Bản đồ nhiệt số người trung bình, thứ trong tuần và giờ trong ngày"></div></div><details class="chart-data"><summary>Xem bảng thứ và giờ</summary><div class="analysis-table-scroll" tabindex="0"><table class="heatmap-table"><caption class="sr-only">Trung bình người theo thứ và giờ, dấu gạch biểu thị dữ liệu thiếu</caption><thead id="heatmapHead"></thead><tbody id="heatmapRows"></tbody></table></div></details></section>
+            <p class="history-footnote"><svg class="icon" aria-hidden="true"><use href="#i-info"/></svg><span>Lưu dữ liệu số đếm theo giây, không lưu video liên tục. Đường xu hướng là trung bình trượt từ dữ liệu đã có. Độ phủ dữ liệu không phải độ chính xác mô hình.</span></p>
+          </section>
+        </section>
+        <footer class="page-footer"><span class="footer-brand"><svg class="icon" aria-hidden="true"><use href="#i-camera"/></svg> SmartLab Vision <span class="footer-divider">/</span><span id="footerStatus">Đang kết nối đến phòng CLB</span></span><span id="sessionStart">Đang bắt đầu phiên</span></footer>
+      </main>
+    </div>
+  </div>
+
+  <dialog id="helpDialog" aria-labelledby="helpTitle">
+    <div class="dialog-heading"><span class="dialog-icon"><svg class="icon" aria-hidden="true"><use href="#i-help"/></svg></span><button class="icon-button" id="closeHelp" type="button" aria-label="Đóng hướng dẫn"><svg class="icon" aria-hidden="true"><use href="#i-close"/></svg></button></div>
+    <h2 id="helpTitle">Đọc dữ liệu trên SmartLab</h2>
+    <p class="dialog-intro">Một vài thông tin để bạn theo dõi phòng chính xác hơn.</p>
+    <dl class="help-content">
+      <div><dt>Hai tab làm việc</dt><dd>Camera trực tiếp dành cho hình ảnh và số người hiện tại. Phân tích hiện diện dành cho lịch sử, biểu đồ và xuất dữ liệu. Chuyển tab giữ bộ lọc và không dừng ghi lịch sử trên server.</dd></div><div><dt>Số người hiện tại</dt><dd>Số người mô hình phát hiện trong khung hình mới nhất. Người bị che khuất có thể chưa được phát hiện.</dd></div><div><dt>Trung vị 5 giây</dt><dd>Giá trị ở giữa các quan sát trong 5 giây gần nhất, giúp giảm dao động khi người di chuyển hoặc bị che khuất ngắn.</dd></div><div><dt>Lịch sử đã lưu</dt><dd>Server ghi một quan sát mỗi giây, kể cả khi bạn đóng hoặc tạm dừng tab. Dữ liệu vẫn còn sau khi tải lại trang. Có thể chọn toàn bộ lịch sử hoặc một khoảng ngày giờ; những khoảng chưa được ghi nhận không được điền thành 0.</dd></div><div><dt>Đường cong và trung bình trượt</dt><dd>Đường cong chỉ nối mượt các điểm đã có, không dự đoán tương lai. Trung bình trượt dùng tối đa 5 hoặc 15 nhóm thời gian liên tiếp có dữ liệu; dừng tại khoảng trống. Khi xem khoảng dài, mỗi điểm là trung bình trong một nhóm thời gian; tooltip cho biết mức thấp nhất, cao nhất và độ phủ của nhóm.</dd></div><div><dt>Độ phủ và người-phút</dt><dd>Độ phủ là số giây có kết quả hợp lệ chia cho tổng số giây của khoảng đã chọn. Người-phút là tổng số người quan sát theo giây chia 60, không phải số lượt khách hay số người duy nhất.</dd></div><div><dt>Tạm dừng xem</dt><dd>Tạm dừng hình ảnh và số đếm trực tiếp trên tab này; bộ lưu lịch sử vẫn chạy. Nút “Đang cập nhật” ở phần phân tích chỉ tạm dừng làm mới biểu đồ. Nhấn lại để tiếp tục theo dõi.</dd></div></dl>
+    <button class="button button-primary dialog-done" id="doneHelp" type="button">Đã hiểu</button>
+  </dialog>
+  <div class="toast" id="toast" role="status" hidden></div>
+  <noscript><div class="noscript">Hãy bật JavaScript để xem camera và số người trực tiếp.</div></noscript>
+</body>
+</html>
