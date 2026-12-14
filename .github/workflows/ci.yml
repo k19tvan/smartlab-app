@@ -1,6 +1,13 @@
 name: ci
 
 on:
+  workflow_dispatch:
+    inputs:
+      service:
+        description: Image to release from main
+        required: true
+        type: choice
+        options: [web, core, both]
   pull_request:
   push:
     branches: [main]
@@ -21,7 +28,8 @@ jobs:
         env:
           PYTHONPATH: backend
       - run: python -m py_compile recorder/recorder.py
-      - run: bash -n ops/backup.sh ops/restore-check.sh ops/smoke.sh
+      - run: |
+          for script in ops/*.sh; do bash -n "$script" || exit 1; done
 
   build:
     runs-on: ubuntu-latest
@@ -47,3 +55,60 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: cp .env.example .env && docker compose config --quiet
+
+  publish:
+    name: Publish changed images and propose deployment
+    if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+    needs: [test, build, compose]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      AWS_REGION: ap-southeast-2
+      ECR_REGISTRY: 735750518195.dkr.ecr.ap-southeast-2.amazonaws.com
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Select changed services
+        id: plan
+        env:
+          BEFORE: ${{ github.event.before }}
+          MANUAL_SERVICE: ${{ inputs.service }}
+        run: |
+          set -euo pipefail
+          services=()
+          if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then
+            case "$MANUAL_SERVICE" in
+              web|core) services=("$MANUAL_SERVICE") ;;
+              both) services=(web core) ;;
+              *) exit 1 ;;
+            esac
+          elif [[ "$BEFORE" =~ ^0+$ ]] || ! git cat-file -e "$BEFORE^{commit}" 2>/dev/null; then
+            services=(web core)
+          else
+            changed=$(git diff --name-only "$BEFORE" "$GITHUB_SHA")
+            if grep -Eq '^(frontend/|\.dockerignore$)' <<< "$changed"; then services+=(web); fi
+            if grep -Eq '^(backend/|\.dockerignore$)' <<< "$changed"; then services+=(core); fi
+          fi
+          echo "services=${services[*]}" >> "$GITHUB_OUTPUT"
+      - name: Authenticate to AWS
+        if: steps.plan.outputs.services != ''
+        uses: aws-actions/configure-aws-credentials@v6.3.2
+        with:
+          role-to-assume: ${{ vars.AWS_RELEASE_ROLE_ARN }}
+          aws-region: ap-southeast-2
+      - name: Configure Docker Buildx
+        if: steps.plan.outputs.services != ''
+        uses: docker/setup-buildx-action@v3
+      - name: Build, publish and record digests
+        if: steps.plan.outputs.services != ''
+        env:
+          SERVICES: ${{ steps.plan.outputs.services }}
+        run: bash ops/publish-images.sh "$SERVICES"
+      - name: Push a GitOps promotion branch
+        if: steps.plan.outputs.services != ''
+        env:
+          GITOPS_DEPLOY_KEY: ${{ secrets.GITOPS_DEPLOY_KEY }}
+        run: bash ops/propose-gitops.sh
