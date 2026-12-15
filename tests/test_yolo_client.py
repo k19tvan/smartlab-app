@@ -79,6 +79,18 @@ class YoloClientTests(unittest.TestCase):
                 client.parse(payload)
 
 
+    def test_inconsistent_count_and_malformed_boxes_never_become_zero(self):
+        client = YoloClient(self.url)
+        box = RESPONSE["boxes"][0]
+        for count in (3, -1, False, "0", None, 0.0):
+            with self.subTest(count=count), self.assertRaises(YoloError):
+                client.parse({"count": count, "boxes": []})
+        for item in (None, {**box, "class_id": False}, {**box, "confidence": 1.1},
+                     {**box, "xyxy": [1, 1, 0, 0]}, {**box, "xyxy": [False, 1, 10, 10]}):
+            with self.subTest(box=item), self.assertRaises(YoloError):
+                client.parse({"count": 1, "boxes": [item]})
+
+
 class ConfigTests(unittest.TestCase):
     def test_rtsp_url_is_required_and_settings_come_from_env(self):
         with self.assertRaises(ValueError):
@@ -88,6 +100,9 @@ class ConfigTests(unittest.TestCase):
         from unittest.mock import patch
         with patch.dict("os.environ", env, clear=True):
             settings = Settings.from_env()
+        self.assertEqual(settings.port, 7474)
+        with patch.dict("os.environ", {**env, "PORT": "18080"}, clear=True):
+            self.assertEqual(Settings.from_env().port, 18080)
         self.assertEqual((settings.yolo_key, settings.inference_fps, settings.yolo_timeout), ("k", 3.0, 2.0))
         with patch.dict("os.environ", {**env, "INFERENCE_FPS": "99"}, clear=True):
             with self.assertRaises(ValueError):

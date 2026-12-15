@@ -14,7 +14,7 @@ import time
 from pathlib import Path
 
 ROOT = Path(os.environ.get("RECORDING_PATH", "/data/recordings"))
-RETENTION_MS = 72 * 3600 * 1000
+RETENTION_MS = 7 * 24 * 3600 * 1000
 SEGMENT_SECONDS = 30
 NAME = re.compile(r"(\d{13})-(\d{13})\.mp4")
 PART = re.compile(r"part-\d+\.mp4")

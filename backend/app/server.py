@@ -37,7 +37,7 @@ class ViewerServer(ThreadingHTTPServer):
         self.history_slots = threading.BoundedSemaphore(2)
 
 
-def metrics_text(status: dict, history=None) -> bytes:
+def metrics_text(status: dict, history=None, recording_root=None) -> bytes:
     def number(value):
         return value if isinstance(value, (int, float)) and not isinstance(value, bool) else "NaN"
 
@@ -46,11 +46,21 @@ def metrics_text(status: dict, history=None) -> bytes:
         ("smartlab_frame_online", int(bool(status["online"]))),
         ("smartlab_frame_age_seconds", number(status["frame_age_seconds"])),
         ("smartlab_frames_published_total", status["frames_published"]),
-        ("smartlab_inference_up", int(status["inference_state"] == "running")),
+        ("smartlab_inference_up", int(status["inference_state"] == "running"
+                                       and status["online"] and status["raw_count"] is not None)),
+        ("smartlab_yolo_request_ms", number(status["yolo_request_ms"])),
+        ("smartlab_inference_errors_total", status["inference_errors_total"]),
+        ("smartlab_inference_dropped_total", status["inference_dropped_total"]),
+        ("smartlab_inference_fps", number(status["inference_fps"])),
         ("smartlab_people_count", number(status["raw_count"])),
         ("smartlab_inference_ms", number(status["inference_ms"])),
         ("smartlab_history_write_error", int(history is not None and history.last_error is not None)),
     ]
+    if recording_root is not None:
+        now = time.time_ns() // 1000000
+        clips = recordings.clips(recording_root, now)
+        age = max(0, now - clips[-1][1]) / 1000 if clips else "NaN"
+        lines.extend([("smartlab_recording_clips", len(clips)), ("smartlab_last_clip_age_seconds", age)])
     return ("".join(f"{name} {value}\n" for name, value in lines)).encode()
 
 
@@ -84,7 +94,8 @@ class Handler(BaseHTTPRequestHandler):
             self.reply(200 if ready else 503, "application/json",
                        json.dumps({"ready": ready}).encode())
         elif path == "/metrics":
-            self.reply(200, "text/plain; version=0.0.4", metrics_text(camera.status(), self.server.history))
+            self.reply(200, "text/plain; version=0.0.4", metrics_text(
+                camera.status(), self.server.history, self.server.recording_root))
         elif path == "/api/recordings":
             self.reply(200, "application/json", json.dumps(
                 recordings.clips(self.server.recording_root, time.time_ns() // 1000000)).encode())

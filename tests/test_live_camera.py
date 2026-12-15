@@ -16,7 +16,7 @@ import numpy as np
 
 from app.yolo_client import Detection, PersonBox, YoloError
 from app.live_camera import LiveCamera, render_preview
-from app.server import ViewerServer
+from app.server import ViewerServer, metrics_text
 
 
 def detection(count=1):
@@ -73,6 +73,49 @@ class LiveCameraTests(unittest.TestCase):
                 source.publish(frame, detection(count))
                 self.assertEqual(source.status()["raw_count"], count)
                 self.assertEqual(source.status()["smoothed_count"], expected)
+
+    def test_reconnect_resets_median_and_fps(self):
+        source = camera()
+        image = np.zeros((120, 160, 3), np.uint8)
+        source.publish(source.receive(image), detection(3))
+        source.disconnected()
+        self.assertNotEqual(source.status()["inference_state"], "running")
+        source.publish(source.receive(image), detection(0))
+        self.assertEqual(source.status()["smoothed_count"], 0)
+        self.assertIsNone(source.status()["inference_fps"])
+
+    def test_timeout_with_live_rtsp_keeps_preview_and_drops_late_count(self):
+        source = camera()
+        image = np.zeros((120, 160, 3), np.uint8)
+        source.publish(source.receive(image), detection(3))
+        source.receive(image)
+        now = source.latest.captured_at
+
+        def slow_result(_):
+            clock.return_value = now + 3.5
+            raw = source.receive(image)
+            source.publish(raw)
+            source.stop.set()
+            return detection(8)
+
+        source.detector.detect.side_effect = slow_result
+        with patch("app.live_camera.time.monotonic", return_value=now) as clock:
+            source._infer()
+            status = source.status()
+            self.assertTrue(status["online"])
+            self.assertIsNone(status["raw_count"])
+            self.assertEqual(status["inference_state"], "degraded")
+            metrics = metrics_text(status)
+            self.assertIn(b"smartlab_inference_up 0", metrics)
+            self.assertIn(b"smartlab_inference_dropped_total 1", metrics)
+            self.assertIn(b"smartlab_yolo_request_ms 3500", metrics)
+            clock.return_value += 0.1
+            pending = source.receive(image)
+            clock.return_value += 0.1
+            source.publish(source.receive(image))
+            self.assertTrue(source.publish(pending, detection(0)))
+            self.assertIsNone(source.status()["inference_fps"])
+            self.assertIn(b"smartlab_inference_up 1", metrics_text(source.status()))
 
     def test_preview_scales_boxes_after_inference_without_modifying_source(self):
         image = np.zeros((1520, 2688, 3), dtype=np.uint8)
@@ -179,11 +222,32 @@ class ViewerHTTPTests(unittest.TestCase):
             text = response.read().decode()
             self.assertIn("smartlab_people_count 2", text)
             self.assertIn("smartlab_inference_up 1", text)
+            self.assertIn("smartlab_last_clip_age_seconds NaN", text)
         for path in ("/", "/server.py"):
             with self.assertRaises(urllib.error.HTTPError) as error:
                 urllib.request.urlopen(self.base + path, timeout=2)
             self.assertEqual(error.exception.code, 404)
             error.exception.close()
+
+    def test_playback_and_metrics_include_four_day_old_clip_but_exclude_seven_days(self):
+        now = time.time_ns() // 1000000
+        for days, code in [(4, 200), (7, 404)]:
+            end = now - days * 86400000
+            name = f"{end-30000}-{end}.mp4"
+            (self.recordings / name).write_bytes(b"video")
+            url = self.base + "/recordings/" + name
+            if code == 200:
+                with urllib.request.urlopen(url, timeout=2) as response:
+                    self.assertEqual(response.read(), b"video")
+            else:
+                with self.assertRaises(urllib.error.HTTPError) as error:
+                    urllib.request.urlopen(url, timeout=2)
+                self.assertEqual(error.exception.code, code)
+                error.exception.close()
+        with urllib.request.urlopen(self.base + "/metrics", timeout=2) as response:
+            gauges = dict(line.split() for line in response.read().decode().splitlines())
+        self.assertEqual(gauges["smartlab_recording_clips"], "1")
+        self.assertAlmostEqual(float(gauges["smartlab_last_clip_age_seconds"]), 4 * 86400, delta=5)
 
     def test_recordings_are_listed_and_support_range_requests(self):
         now = time.time_ns() // 1000000

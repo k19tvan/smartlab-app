@@ -12,7 +12,7 @@ RUN pip install --no-cache-dir -r requirements.txt
 COPY backend/app /srv/app
 
 USER smartlab
-EXPOSE 5044
+EXPOSE 7474
 HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \
-    CMD python -c "import urllib.request as u; u.urlopen('http://127.0.0.1:5044/livez', timeout=3)"
+    CMD python -c "import os, urllib.request as u; u.urlopen('http://127.0.0.1:' + os.getenv('PORT', '7474') + '/livez', timeout=3)"
 CMD ["python", "-m", "app.server"]

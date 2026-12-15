@@ -1,21 +1,62 @@
 #!/usr/bin/env bash
-# Integration smoke test against a running stack (default: docker compose on :8080).
-# Usage: ops/smoke.sh [base-url]
+# Run against Web, including through an EKS port-forward.
 set -euo pipefail
+exec python3 - "$@" <<'PY'
+import argparse
+import json
+import subprocess
+import time
 
-base="${1:-http://localhost:8080}"
+import cv2
+import numpy as np
 
-curl -fsS "$base/healthz" >/dev/null && echo "web: ok"
-curl -fsS "$base/api/status" | python3 -c '
-import json, sys
-s = json.load(sys.stdin)
-print("camera_online=%s inference_state=%s raw_count=%s" % (s["camera_online"], s["inference_state"], s["raw_count"]))
-assert s["camera_online"], "camera offline"
-assert s["inference_state"] == "running", "YOLO API not running"
-'
-curl -fsS "$base/api/recordings" | python3 -c 'import json,sys; print("clips:", len(json.load(sys.stdin)))'
-for probe in livez readyz metrics; do
-  code="$(curl -s -o /dev/null -w '%{http_code}' "$base/$probe")"
-  [ "$code" = "404" ] || { echo "/$probe must not be public (got $code)"; exit 1; }
-done
-echo "smoke ok"
+parser = argparse.ArgumentParser()
+parser.add_argument("base", nargs="?", default="http://localhost:8080")
+parser.add_argument("--require-recordings", action="store_true")
+args = parser.parse_args()
+
+
+def get(path, expected=200):
+    response = subprocess.run(["curl", "-sS", "--max-time", "4", "-w", "%{http_code}",
+                               args.base.rstrip("/") + path], stdout=subprocess.PIPE)
+    body, code = response.stdout[:-3], response.stdout[-3:]
+    if response.returncode or code != str(expected).encode():
+        raise SystemExit(f"{path}: expected HTTP {expected}, got {code!r}")
+    return body
+
+
+def sample():
+    status = json.loads(get("/api/status"))
+    age, count, frames = (status.get(k) for k in ("frame_age_seconds", "raw_count", "frames_published"))
+    if not (status.get("camera_online") is True and status.get("online") is True
+            and status.get("inference_state") == "running"
+            and type(age) in (int, float) and 0 <= age < 3
+            and type(count) is int and count >= 0 and type(frames) is int and frames > 0):
+        raise SystemExit("Missing fresh camera or YOLO output")
+    print(f"frames={frames} age={age}s people={count}")
+    return frames
+
+
+get("/")
+get("/healthz")
+for path in ("/livez", "/readyz", "/metrics"):
+    get(path, 404)
+clips = json.loads(get("/api/recordings"))
+if not isinstance(clips, list) or (args.require_recordings and not clips):
+    raise SystemExit("Recording list missing or empty")
+first = sample()
+start = time.monotonic()
+jpeg = get("/snapshot.jpg")
+if not jpeg.startswith(b"\xff\xd8") or cv2.imdecode(np.frombuffer(jpeg, np.uint8), cv2.IMREAD_COLOR) is None:
+    raise SystemExit("Invalid JPEG snapshot")
+for _ in range(4):
+    time.sleep(0.75)
+    current = sample()
+    if current > first:
+        print(f"smoke ok: clips={len(clips)} published_fps={(current-first)/(time.monotonic()-start):.2f}")
+        break
+    if current < first:
+        raise SystemExit("Frame counter reset during check")
+else:
+    raise SystemExit("Frame counter did not advance")
+PY
