@@ -24,10 +24,13 @@ docker compose config --quiet
 docker compose up -d --build
 docker compose ps
 docker compose logs --tail=60 core recorder
-ops/smoke.sh              # expects camera_online=true and inference_state=running
+pip install -r backend/requirements.txt
+ops/smoke.sh              # requires curl and Python with OpenCV
 ```
 
 Open http://localhost:8080. A clip appears about 30 s after the recorder starts.
+
+The smoke check requires a fresh, advancing frame counter, a decodable JPEG, a valid YOLO count (including zero) and private probes. Run `ops/smoke.sh http://127.0.0.1:8080 --require-recordings` after the first clip when testing the recorder. Omit the flag for the Web/Core-only smoke cluster. The reported FPS is a short sample of published frames.
 
 ## Configuration (`.env`, never committed)
 
