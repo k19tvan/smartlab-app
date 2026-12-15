@@ -35,7 +35,7 @@ class Settings:
     database_path: Path
     recording_path: Path
     host: str = "0.0.0.0"
-    port: int = 5044
+    port: int = 7474
 
     @classmethod
     def from_env(cls) -> "Settings":
@@ -54,5 +54,5 @@ class Settings:
             database_path=Path(os.environ.get("DATABASE_PATH", "/data/history/history.sqlite3")),
             recording_path=Path(os.environ.get("RECORDING_PATH", "/data/recordings")),
             host=os.environ.get("BIND_HOST", "0.0.0.0"),
-            port=int(_number("PORT", 5044)),
+            port=int(_number("PORT", 7474)),
         )

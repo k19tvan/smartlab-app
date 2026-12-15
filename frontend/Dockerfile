@@ -1,7 +1,7 @@
 FROM nginxinc/nginx-unprivileged:1.27-alpine
 
 # Rendered by the image entrypoint with envsubst; override per environment.
-ENV CORE_UPSTREAM=core:5044 \
+ENV CORE_UPSTREAM=core:7474 \
     NGINX_RESOLVER=127.0.0.11 \
     NGINX_ENVSUBST_FILTER=^(CORE_UPSTREAM|NGINX_RESOLVER)$
 

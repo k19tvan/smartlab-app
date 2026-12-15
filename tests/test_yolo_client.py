@@ -100,6 +100,9 @@ class ConfigTests(unittest.TestCase):
         from unittest.mock import patch
         with patch.dict("os.environ", env, clear=True):
             settings = Settings.from_env()
+        self.assertEqual(settings.port, 7474)
+        with patch.dict("os.environ", {**env, "PORT": "18080"}, clear=True):
+            self.assertEqual(Settings.from_env().port, 18080)
         self.assertEqual((settings.yolo_key, settings.inference_fps, settings.yolo_timeout), ("k", 3.0, 2.0))
         with patch.dict("os.environ", {**env, "INFERENCE_FPS": "99"}, clear=True):
             with self.assertRaises(ValueError):

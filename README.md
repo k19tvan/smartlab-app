@@ -6,7 +6,7 @@ Camera RTSP monitoring for the SmartLab room: live view, YOLO people counting th
 smartlab-app/
 ├── relay (compose) # MediaMTX: the only client of the camera; core and recorder read rtsp://relay:8554/cam
 ├── frontend/      # HTML/CSS/JS + Nginx (port 8080), proxies the API to core
-├── backend/       # core: RTSP capture, YOLO API client, MJPEG/HTTP API, SQLite history (port 5044)
+├── backend/       # core: RTSP capture, YOLO API client, MJPEG/HTTP API, SQLite history (port 7474)
 ├── recorder/      # FFmpeg ~30 s MP4 clips, 7-day retention (own RTSP connection)
 ├── ops/           # backup.sh, restore-check.sh, smoke.sh
 ├── tests/         # unit tests
@@ -66,7 +66,7 @@ Alternatively connect the host to OpenVPN with a route to the camera subnet; con
 
 ## HTTP routes
 
-Served through Nginx on 8080: `/`, `/api/status`, `/api/history[/meta|/rows|/export.csv]`, `/api/recordings`, `/recordings/<start>-<end>.mp4` (Range supported), `/stream.mjpg`, `/snapshot.jpg`. `/livez`, `/readyz` and `/metrics` exist on core:5044 only and return 404 through Nginx.
+Served through Nginx on 8080: `/`, `/api/status`, `/api/history[/meta|/rows|/export.csv]`, `/api/recordings`, `/recordings/<start>-<end>.mp4` (Range supported), `/stream.mjpg`, `/snapshot.jpg`. `/livez`, `/readyz` and `/metrics` exist on core:7474 only and return 404 through Nginx.
 
 ## Tests
 
