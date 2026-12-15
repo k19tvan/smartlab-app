@@ -156,6 +156,8 @@ class LiveCamera:
                                             median_count, detection.inference_ms if detection is not None else None)
             self.sequence += 1
             if detection is not None:
+                if self.inference_state != "running":
+                    self._inference_times.clear()
                 self.inference_state = "running"
                 self._inference_times.append(time.monotonic())
             self.condition.notify_all()

@@ -114,6 +114,7 @@ class LiveCameraTests(unittest.TestCase):
             clock.return_value += 0.1
             source.publish(source.receive(image))
             self.assertTrue(source.publish(pending, detection(0)))
+            self.assertIsNone(source.status()["inference_fps"])
             self.assertIn(b"smartlab_inference_up 1", metrics_text(source.status()))
 
     def test_preview_scales_boxes_after_inference_without_modifying_source(self):
