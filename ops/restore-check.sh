@@ -7,13 +7,28 @@ snapshot="${1:?usage: restore-check.sh <snapshot.sqlite3>}"
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
 
-if [ -f "$snapshot.sha256" ]; then
-  (cd "$(dirname "$snapshot")" && sha256sum -c "$(basename "$snapshot").sha256")
-fi
-cp "$snapshot" "$work/restore.sqlite3"
-python3 - "$work/restore.sqlite3" <<'PY'
-import sqlite3, sys
-db = sqlite3.connect(sys.argv[1])
+cp -- "$snapshot" "$work/restore.sqlite3"
+python3 - "$work/restore.sqlite3" "$snapshot" <<'PY'
+import hashlib
+import sqlite3
+import sys
+from pathlib import Path
+
+copy, original = map(Path, sys.argv[1:])
+# Old manifests may include the source directory. Never open the path in a manifest.
+lines = Path(str(original) + ".sha256").read_text().splitlines()
+if len(lines) != 1:
+    raise SystemExit("Expected one SHA-256 entry")
+expected, separator, name = lines[0].partition("  ")
+if not separator or Path(name).name != original.name:
+    raise SystemExit("Snapshot name mismatch")
+digest = hashlib.sha256()
+with copy.open("rb") as source:
+    for block in iter(lambda: source.read(1024 * 1024), b""):
+        digest.update(block)
+if digest.hexdigest() != expected:
+    raise SystemExit("Snapshot SHA-256 mismatch")
+db = sqlite3.connect(f"{copy.as_uri()}?mode=ro", uri=True)
 check = db.execute("PRAGMA integrity_check").fetchone()[0]
 rows, first, last = db.execute("SELECT COUNT(*), MIN(ts), MAX(ts) FROM observations").fetchone()
 print(f"integrity_check={check} rows={rows} first_ts={first} last_ts={last}")

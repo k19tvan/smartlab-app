@@ -72,3 +72,14 @@ Served through Nginx on 8080: `/`, `/api/status`, `/api/history[/meta|/rows|/exp
 pip install -r backend/requirements.txt
 PYTHONPATH=backend python -m unittest discover -s tests -v
 ```
+
+## SQLite backup and verification
+
+Run on a host with read access to the history volume. Keep the checksum with the backup in trusted storage. Verify the downloaded pair in isolation before any recovery. This command never overwrites the live database.
+
+```bash
+DATABASE_PATH=/data/history/history.sqlite3 ops/backup.sh /backup
+ops/restore-check.sh /download/history-YYYYMMDDTHHMMSSZ.sqlite3
+```
+
+Record the row count and first and last timestamps. Compare them to the source snapshot and a known sample. A checksum checks file integrity only. Keep the checksum protected from modification.
