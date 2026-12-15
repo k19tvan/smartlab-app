@@ -7,7 +7,7 @@ RUN useradd --uid 10001 --create-home smartlab \
     && mkdir -p /data/history /data/recordings && chown -R smartlab /data
 
 WORKDIR /srv
-COPY backend/requirements.txt /srv/requirements.txt
+COPY backend/core-requirements.txt /srv/requirements.txt
 RUN pip install --no-cache-dir -r requirements.txt
 COPY backend/app /srv/app
 
