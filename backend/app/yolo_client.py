@@ -79,14 +79,21 @@ class YoloClient:
         """Convert the provider's JSON; boxes are in the coordinates of the image that was sent."""
         if not isinstance(payload, dict) or not isinstance(payload.get("boxes"), list):
             raise YoloError("Unexpected response shape")
+        # Count covers all returned boxes before the person-only filter.
+        count = payload.get("count", len(payload["boxes"]))
+        if type(count) is not int or count != len(payload["boxes"]):
+            raise YoloError("Inconsistent detection count")
         boxes = []
         for item in payload["boxes"]:
+            if not isinstance(item, dict) or type(item.get("class_id")) is not int or item["class_id"] < 0:
+                raise YoloError("Malformed class")
             xyxy, confidence = item.get("xyxy"), item.get("confidence")
             if (not isinstance(xyxy, list) or len(xyxy) != 4 or not all(
-                    isinstance(v, (int, float)) and math.isfinite(v) for v in xyxy)
-                    or not isinstance(confidence, (int, float)) or not math.isfinite(confidence)):
+                    type(v) in (int, float) and math.isfinite(v) and v >= 0 for v in xyxy)
+                    or xyxy[2] <= xyxy[0] or xyxy[3] <= xyxy[1]
+                    or type(confidence) not in (int, float) or not 0 <= confidence <= 1):
                 raise YoloError("Malformed box")
-            if item.get("class_id", 0) != 0:
+            if item["class_id"] != 0:
                 continue
             boxes.append(PersonBox(tuple(float(v) * factor for v in xyxy), float(confidence), 0))
         model = payload.get("model")

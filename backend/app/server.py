@@ -46,7 +46,12 @@ def metrics_text(status: dict, history=None) -> bytes:
         ("smartlab_frame_online", int(bool(status["online"]))),
         ("smartlab_frame_age_seconds", number(status["frame_age_seconds"])),
         ("smartlab_frames_published_total", status["frames_published"]),
-        ("smartlab_inference_up", int(status["inference_state"] == "running")),
+        ("smartlab_inference_up", int(status["inference_state"] == "running"
+                                       and status["online"] and status["raw_count"] is not None)),
+        ("smartlab_yolo_request_ms", number(status["yolo_request_ms"])),
+        ("smartlab_inference_errors_total", status["inference_errors_total"]),
+        ("smartlab_inference_dropped_total", status["inference_dropped_total"]),
+        ("smartlab_inference_fps", number(status["inference_fps"])),
         ("smartlab_people_count", number(status["raw_count"])),
         ("smartlab_inference_ms", number(status["inference_ms"])),
         ("smartlab_history_write_error", int(history is not None and history.last_error is not None)),

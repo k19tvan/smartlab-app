@@ -77,6 +77,8 @@ class LiveCamera:
         self.published: PublishedFrame | None = None
         self.latest: CapturedFrame | None = None
         self.inference_state = "loading" if detector is not None else "disabled"
+        self._request_ms = None
+        self._errors = self._dropped = 0
         self._started = time.monotonic()
         self._median = MovingMedian(5)
         self._median_slot = -1
@@ -104,6 +106,9 @@ class LiveCamera:
             self.source_sequence += 1
             frame = CapturedFrame(image, self.source_sequence, self.generation, time.monotonic(),
                                   datetime.now(TIMEZONE).isoformat())
+            # Resume raw video even while a slow HTTP call is still in flight.
+            if self.inference_state == "running" and self.snapshot() is None:
+                self.inference_state = "degraded"
             self.latest, self.connected = frame, True
             self.height, self.width = image.shape[:2]
             self.condition.notify_all()
@@ -114,6 +119,12 @@ class LiveCamera:
             self.connected = False
             self.latest = self.published = None
             self.generation += 1
+            self.inference_state = "loading" if self.detector is not None else "disabled"
+            self._median = MovingMedian(5)
+            self._median_slot, self._median_count = -1, None
+            self._inference_times.clear()
+            self._next_raw_preview = 0.0
+            self._request_ms = None
             self.condition.notify_all()
 
     def publish(self, frame: CapturedFrame, detection: Detection | None = None) -> bool:
@@ -136,13 +147,16 @@ class LiveCamera:
                 return False
             if detection is None and self.inference_state == "running":
                 return False
-            if self.published is not None and frame.captured_at <= self.published.captured_at:
+            # During recovery, raw previews can outrun every inference response.
+            if (self.published is not None and frame.captured_at <= self.published.captured_at
+                    and (detection is None or self.published.raw_count is not None)):
                 return False
             self.published = PublishedFrame(jpeg, frame.captured_at, frame.observed_at,
                                             detection.raw_count if detection is not None else None,
                                             median_count, detection.inference_ms if detection is not None else None)
             self.sequence += 1
             if detection is not None:
+                self.inference_state = "running"
                 self._inference_times.append(time.monotonic())
             self.condition.notify_all()
         return True
@@ -157,6 +171,9 @@ class LiveCamera:
         with self.condition:
             frame = self.snapshot()
             fresh_capture = self.connected and self.latest is not None and time.monotonic() - self.latest.captured_at < self.max_frame_age
+            state = self.inference_state
+            if state == "running" and (frame is None or frame.raw_count is None):
+                state = "degraded"
             fps = None
             if frame is not None and frame.inference_ms is not None and len(self._inference_times) > 1:
                 elapsed = self._inference_times[-1] - self._inference_times[0]
@@ -171,7 +188,9 @@ class LiveCamera:
                 "smoothed_count": frame.smoothed_count if frame else None,
                 "inference_ms": round(frame.inference_ms, 1) if frame and frame.inference_ms is not None else None,
                 "inference_fps": fps, "inference_fps_limit": self.inference_fps,
-                "inference_state": self.inference_state, "median_window_seconds": 5,
+                "yolo_request_ms": self._request_ms,
+                "inference_errors_total": self._errors, "inference_dropped_total": self._dropped,
+                "inference_state": state, "median_window_seconds": 5,
                 "model": getattr(self.detector, "model", None),
                 "imgsz": getattr(self.detector, "imgsz", None),
             }
@@ -217,13 +236,19 @@ class LiveCamera:
                 previous_sequence = frame.sequence
             if time.monotonic() - frame.captured_at >= self.max_frame_age:
                 continue
+            started = time.monotonic()
             try:
                 detection = self.detector.detect(frame.image)
             except Exception as error:
-                failures += 1
                 with self.condition:
+                    self._errors += 1
+                    if frame.generation != self.generation:
+                        continue
+                    failures += 1
+                    self._request_ms = round((time.monotonic() - started) * 1000, 1)
                     self.inference_state = "degraded"
-                    self.published = None  # Raw video resumes; an old count must not survive.
+                    if self.published is not None and self.published.raw_count is not None:
+                        self.published = None
                     self.condition.notify_all()
                 # Back off while the YOLO API is failing; RTSP viewing and recording continue.
                 next_run = time.monotonic() + min(30, self.backoff_base * 2 ** min(failures - 1, 5))
@@ -231,10 +256,15 @@ class LiveCamera:
                     detail = error if isinstance(error, YoloError) else type(error).__name__
                     print(f"YOLO API call failed ({failures}): {detail}", flush=True)
                 continue
+            finished = time.monotonic()
+            next_run = started + 1 / self.inference_fps
+            accepted = self.publish(frame, detection)
+            with self.condition:
+                if frame.generation == self.generation:
+                    self._request_ms = round((finished - started) * 1000, 1)
+                if not accepted:
+                    self._dropped += 1
+                    continue
             if failures:
                 print("YOLO API recovered", flush=True)
             failures = 0
-            with self.condition:
-                self.inference_state = "running"
-            next_run = time.monotonic() + 1 / self.inference_fps
-            self.publish(frame, detection)
