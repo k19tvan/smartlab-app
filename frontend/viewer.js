@@ -196,7 +196,7 @@
     const title = page === 'playback' ? 'Xem lại' : camera ? 'Camera trực tiếp' : 'Phân tích hiện diện';
     text('page-title', title);
     text('breadcrumbPage', title);
-    text('pageDescription', page === 'playback' ? 'Chọn thời điểm trong 72 giờ gần nhất để xem video camera đã ghi.' : camera ? 'Quan sát phòng CLB, số người và trạng thái nhận diện.' :
+    text('pageDescription', page === 'playback' ? 'Chọn thời điểm trong 7 ngày gần nhất để xem video camera đã ghi.' : camera ? 'Quan sát phòng CLB, số người và trạng thái nhận diện.' :
       'Khám phá lịch sử, nhịp hoạt động và thời gian sử dụng phòng.');
     document.title = title + ' — SmartLab';
     updateNavigation();

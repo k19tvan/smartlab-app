@@ -1,19 +1,19 @@
 # smartlab-app
 
-Camera RTSP monitoring for the SmartLab room: live view, YOLO people counting through an HTTP API, occupancy history and 72-hour video playback.
+Camera RTSP monitoring for the SmartLab room: live view, YOLO people counting through an HTTP API, occupancy history and 7-day video playback.
 
 ```
 smartlab-app/
 ├── relay (compose) # MediaMTX: the only client of the camera; core and recorder read rtsp://relay:8554/cam
 ├── frontend/      # HTML/CSS/JS + Nginx (port 8080), proxies the API to core
 ├── backend/       # core: RTSP capture, YOLO API client, MJPEG/HTTP API, SQLite history (port 5044)
-├── recorder/      # FFmpeg ~30 s MP4 clips, 72 h retention (own RTSP connection)
+├── recorder/      # FFmpeg ~30 s MP4 clips, 7-day retention (own RTSP connection)
 ├── ops/           # backup.sh, restore-check.sh, smoke.sh
 ├── tests/         # unit tests
 ├── .github/workflows/
 ├── .env.example
 ├── .dockerignore
-└── compose.yaml
+└── docker-compose.yaml
 ```
 
 ## Run locally
@@ -28,7 +28,9 @@ pip install -r backend/requirements.txt
 ops/smoke.sh              # requires curl and Python with OpenCV
 ```
 
-Open http://localhost:8080. A clip appears about 30 s after the recorder starts.
+Open http://localhost:8080. A clip appears about 30 s after the recorder starts. Only the relay needs the camera credentials. The Recorder uses FFmpeg with ffconcat file options (the system FFmpeg 4.4 build failed this check, FFmpeg 9 worked). Both readers and cleanup use the clip end time with a 168-hour cutoff. At 1 Mbit/s, seven days of video require about 75.6 GB plus overhead and free space. SQLite history has separate, unlimited retention.
+
+For monitoring, `smartlab_recording_clips` counts completed clips in the mounted archive and `smartlab_last_clip_age_seconds` measures time since the latest clip ended. It is NaN without a clip. Only enable recording alerts on deployments with a mounted archive.
 
 The smoke check requires a fresh, advancing frame counter, a decodable JPEG, a valid YOLO count (including zero) and private probes. Run `ops/smoke.sh http://127.0.0.1:8080 --require-recordings` after the first clip when testing the recorder. Omit the flag for the Web/Core-only smoke cluster. The reported FPS is a short sample of published frames.
 
@@ -36,13 +38,13 @@ The smoke check requires a fresh, advancing frame counter, a decodable JPEG, a v
 
 | Variable | Used by | Meaning |
 |---|---|---|
-| `CAMERA_RTSP_URL` | core, recorder | RTSP URL, credentials included |
+| `CAMERA_RTSP_URL` | relay | RTSP URL, credentials included |
 | `YOLO_API_URL` | core | e.g. `http://192.168.20.150:7474/v1/detect` |
 | `YOLO_API_KEY` | core | Bearer key for the YOLO API |
 | `YOLO_API_TIMEOUT` | core | Seconds to wait per call (default 2) |
 | `INFERENCE_FPS` | core | Max frames/s sent to YOLO, `0 < n <= 10` (default 2) |
-| `DATABASE_PATH` | core | Set in `compose.yaml` to `/data/history/history.sqlite3` |
-| `RECORDING_PATH` | core, recorder | Set in `compose.yaml` to `/data/recordings` |
+| `DATABASE_PATH` | core | Set in `docker-compose.yaml` to `/data/history/history.sqlite3` |
+| `RECORDING_PATH` | core, recorder | Set in `docker-compose.yaml` to `/data/recordings` |
 
 ## Camera access
 

@@ -222,11 +222,32 @@ class ViewerHTTPTests(unittest.TestCase):
             text = response.read().decode()
             self.assertIn("smartlab_people_count 2", text)
             self.assertIn("smartlab_inference_up 1", text)
+            self.assertIn("smartlab_last_clip_age_seconds NaN", text)
         for path in ("/", "/server.py"):
             with self.assertRaises(urllib.error.HTTPError) as error:
                 urllib.request.urlopen(self.base + path, timeout=2)
             self.assertEqual(error.exception.code, 404)
             error.exception.close()
+
+    def test_playback_and_metrics_include_four_day_old_clip_but_exclude_seven_days(self):
+        now = time.time_ns() // 1000000
+        for days, code in [(4, 200), (7, 404)]:
+            end = now - days * 86400000
+            name = f"{end-30000}-{end}.mp4"
+            (self.recordings / name).write_bytes(b"video")
+            url = self.base + "/recordings/" + name
+            if code == 200:
+                with urllib.request.urlopen(url, timeout=2) as response:
+                    self.assertEqual(response.read(), b"video")
+            else:
+                with self.assertRaises(urllib.error.HTTPError) as error:
+                    urllib.request.urlopen(url, timeout=2)
+                self.assertEqual(error.exception.code, code)
+                error.exception.close()
+        with urllib.request.urlopen(self.base + "/metrics", timeout=2) as response:
+            gauges = dict(line.split() for line in response.read().decode().splitlines())
+        self.assertEqual(gauges["smartlab_recording_clips"], "1")
+        self.assertAlmostEqual(float(gauges["smartlab_last_clip_age_seconds"]), 4 * 86400, delta=5)
 
     def test_recordings_are_listed_and_support_range_requests(self):
         now = time.time_ns() // 1000000
