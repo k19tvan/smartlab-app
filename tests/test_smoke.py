@@ -29,7 +29,7 @@ class Web(BaseHTTPRequestHandler):
 class SmokeTests(unittest.TestCase):
     def setUp(self):
         self.web = ThreadingHTTPServer(("127.0.0.1", 0), Web)
-        self.web.routes = {"/healthz": b"ok", "/api/recordings": b"[]",
+        self.web.routes = {"/": b"web", "/healthz": b"ok", "/api/recordings": b"[]",
                            "/snapshot.jpg": cv2.imencode(".jpg", np.zeros((32, 32, 3), np.uint8))[1].tobytes()}
         self.web.status = dict(camera_online=True, online=True, inference_state="running", raw_count=0,
                                frame_age_seconds=0.1, frames_published=5)

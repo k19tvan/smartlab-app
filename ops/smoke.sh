@@ -37,6 +37,7 @@ def sample():
     return frames
 
 
+get("/")
 get("/healthz")
 for path in ("/livez", "/readyz", "/metrics"):
     get(path, 404)
