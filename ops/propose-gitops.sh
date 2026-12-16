@@ -22,7 +22,7 @@ fi
 git -C "$worktree" switch -c "$branch"
 
 python3 ops/update-gitops-images.py "$worktree" "$RUNNER_TEMP/smartlab-images.tsv"
-git -C "$worktree" add charts/smartlab-{web,core}/values-staging.yaml
+git -C "$worktree" add charts/smartlab-{web,core,recorder}/values-staging.yaml
 if git -C "$worktree" diff --cached --quiet; then
   echo "GitOps already points at these image digests."
   exit 0
