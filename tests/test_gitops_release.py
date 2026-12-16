@@ -13,12 +13,13 @@ class GitOpsReleaseTests(unittest.TestCase):
         directory = TemporaryDirectory()
         self.addCleanup(directory.cleanup)
         self.repo = Path(directory.name)
-        self.apps = self.repo / "apps" / "smoke"
-        self.apps.mkdir(parents=True)
-        self.web = self.apps / "deployment-web.yaml"
-        self.core = self.apps / "deployment-core.yaml"
-        self.web.write_text(f"  image: {registry}/smartlab-web:old\n")
-        self.core.write_text(f"  image: {registry}/smartlab-core:old\n")
+        charts = self.repo / "charts"
+        self.web = charts / "smartlab-web" / "values-staging.yaml"
+        self.core = charts / "smartlab-core" / "values-staging.yaml"
+        for path in (self.web, self.core):
+            path.parent.mkdir(parents=True)
+        self.web.write_text(f"image: {registry}/smartlab-web:old\n")
+        self.core.write_text(f"image: {registry}/smartlab-core:old\n")
         self.release_file = self.repo / "images.tsv"
 
     def test_web_release_preserves_core(self):
@@ -26,7 +27,7 @@ class GitOpsReleaseTests(unittest.TestCase):
         self.release_file.write_text(f"web\t{image}\n")
         before = self.core.read_bytes()
         update_images(self.repo, self.release_file)
-        self.assertEqual(self.web.read_text(), f"  image: {image}\n")
+        self.assertEqual(self.web.read_text(), f"image: {image}\n")
         self.assertEqual(self.core.read_bytes(), before)
 
     def test_invalid_second_image_leaves_first_unchanged(self):
@@ -36,6 +37,21 @@ class GitOpsReleaseTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "Invalid image digest"):
             update_images(self.repo, self.release_file)
         self.assertEqual(self.web.read_bytes(), before)
+
+    def test_both_digests_preserve_storage_and_smoke(self):
+        smoke = self.repo / "apps" / "smoke" / "deployment-web.yaml"
+        smoke.parent.mkdir(parents=True)
+        smoke.write_text(f"  image: {registry}/smartlab-web:old\n")
+        before = smoke.read_bytes()
+        web = f"{registry}/smartlab-web@sha256:" + "b" * 64
+        core = f"{registry}/smartlab-core@sha256:" + "c" * 64
+        self.core.write_text(f"image: {registry}/smartlab-core@sha256:{'d'*64}\nhistoryClaim: history-pvc\n")
+        self.release_file.write_text(f"web\t{web}\ncore\t{core}\n")
+        for _ in range(2):
+            update_images(self.repo, self.release_file)
+        self.assertEqual(self.core.read_text(), f"image: {core}\nhistoryClaim: history-pvc\n")
+        self.assertEqual(self.web.read_text(), f"image: {web}\n")
+        self.assertEqual(smoke.read_bytes(), before)
 
     def test_empty_release_is_rejected(self):
         self.release_file.write_text("")
