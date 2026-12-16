@@ -17,11 +17,11 @@ def update_images(repo: Path, release_file: Path) -> None:
         prefix = f"{REGISTRY}/smartlab-{service}"
         if not re.fullmatch(rf"{re.escape(prefix)}@sha256:[a-f0-9]{{64}}", image):
             raise ValueError(f"Invalid image digest for {service}")
-        path = repo / "apps" / "smoke" / f"deployment-{service}.yaml"
+        path = repo / "charts" / f"smartlab-{service}" / "values-staging.yaml"
         if path in edits:
             raise ValueError(f"Duplicate image for {service}")
         contents = path.read_text(encoding="utf-8")
-        pattern = rf"^([ \t]+image:[ \t]+){re.escape(prefix)}(?::[^\s]+|@sha256:[a-f0-9]{{64}})[ \t]*$"
+        pattern = rf"^(image:[ \t]+){re.escape(prefix)}(?::[^\s]+|@sha256:[a-f0-9]{{64}})[ \t]*$"
         updated, count = re.subn(pattern, lambda match: match[1] + image, contents, flags=re.MULTILINE)
         if count != 1:
             raise ValueError(f"Expected exactly one image declaration in {path.name}")
