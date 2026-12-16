@@ -2,7 +2,7 @@
 import re
 from pathlib import Path
 
-RETENTION_MS = 7 * 24 * 3600 * 1000
+RETENTION_MS = 72 * 3600 * 1000
 NAME = re.compile(r"(\d{13})-(\d{13})\.mp4")
 
 

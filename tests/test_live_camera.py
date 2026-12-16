@@ -229,9 +229,9 @@ class ViewerHTTPTests(unittest.TestCase):
             self.assertEqual(error.exception.code, 404)
             error.exception.close()
 
-    def test_playback_and_metrics_include_four_day_old_clip_but_exclude_seven_days(self):
+    def test_playback_and_metrics_include_two_day_old_clip_but_exclude_three_days(self):
         now = time.time_ns() // 1000000
-        for days, code in [(4, 200), (7, 404)]:
+        for days, code in [(2, 200), (3, 404)]:
             end = now - days * 86400000
             name = f"{end-30000}-{end}.mp4"
             (self.recordings / name).write_bytes(b"video")
@@ -247,7 +247,7 @@ class ViewerHTTPTests(unittest.TestCase):
         with urllib.request.urlopen(self.base + "/metrics", timeout=2) as response:
             gauges = dict(line.split() for line in response.read().decode().splitlines())
         self.assertEqual(gauges["smartlab_recording_clips"], "1")
-        self.assertAlmostEqual(float(gauges["smartlab_last_clip_age_seconds"]), 4 * 86400, delta=5)
+        self.assertAlmostEqual(float(gauges["smartlab_last_clip_age_seconds"]), 2 * 86400, delta=5)
 
     def test_recordings_are_listed_and_support_range_requests(self):
         now = time.time_ns() // 1000000

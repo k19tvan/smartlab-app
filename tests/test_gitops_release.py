@@ -53,6 +53,18 @@ class GitOpsReleaseTests(unittest.TestCase):
         self.assertEqual(self.web.read_text(), f"image: {web}\n")
         self.assertEqual(smoke.read_bytes(), before)
 
+    def test_first_and_subsequent_recorder_releases(self):
+        path = self.repo / "charts" / "smartlab-recorder" / "values-staging.yaml"
+        path.parent.mkdir()
+        path.write_text('image: ""\nvideoClaim: video-pvc\n')
+        before = self.web.read_bytes(), self.core.read_bytes()
+        for digit in ("a", "b"):
+            image = f"{registry}/smartlab-recorder@sha256:" + digit * 64
+            self.release_file.write_text(f"recorder\t{image}\n")
+            update_images(self.repo, self.release_file)
+            self.assertEqual(path.read_text(), f"image: {image}\nvideoClaim: video-pvc\n")
+        self.assertEqual(before, (self.web.read_bytes(), self.core.read_bytes()))
+
     def test_empty_release_is_rejected(self):
         self.release_file.write_text("")
         with self.assertRaisesRegex(ValueError, "No images"):

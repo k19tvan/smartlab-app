@@ -7,12 +7,12 @@ from recorder import recorder
 
 
 class RetentionTests(unittest.TestCase):
-    def test_seven_day_cutoff_uses_clip_end_for_listing_and_cleanup(self):
+    def test_72_hour_cutoff_uses_clip_end_for_listing_and_cleanup(self):
         now = 1800000000000
-        cutoff = now - 7 * 86400000
+        cutoff = now - 72 * 3600000
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
-            ends = (cutoff - 1, cutoff, cutoff + 1, now - 4 * 86400000, now)
+            ends = (cutoff - 1, cutoff, cutoff + 1, now - 2 * 86400000, now)
             for end in ends:
                 (root / f"{end - 30000}-{end}.mp4").touch()
             partial = root / "part-00000001.mp4"

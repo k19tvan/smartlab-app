@@ -5,7 +5,7 @@ import sys
 from pathlib import Path
 
 REGISTRY = "735750518195.dkr.ecr.ap-southeast-2.amazonaws.com"
-SERVICES = {"web", "core"}
+SERVICES = {"web", "core", "recorder"}
 
 
 def update_images(repo: Path, release_file: Path) -> None:
@@ -22,6 +22,10 @@ def update_images(repo: Path, release_file: Path) -> None:
             raise ValueError(f"Duplicate image for {service}")
         contents = path.read_text(encoding="utf-8")
         pattern = rf"^(image:[ \t]+){re.escape(prefix)}(?::[^\s]+|@sha256:[a-f0-9]{{64}})[ \t]*$"
+        if service == "recorder" and 'image: ""' in contents.splitlines():
+            if len(re.findall(r"^image:", contents, flags=re.MULTILINE)) != 1:
+                raise ValueError("Ambiguous recorder image")
+            pattern = r'^(image: )""$'
         updated, count = re.subn(pattern, lambda match: match[1] + image, contents, flags=re.MULTILINE)
         if count != 1:
             raise ValueError(f"Expected exactly one image declaration in {path.name}")

@@ -7,7 +7,7 @@ on:
         description: Image to release from main
         required: true
         type: choice
-        options: [web, core, both]
+        options: [web, core, recorder, both, all]
   pull_request:
   push:
     branches: [main]
@@ -81,16 +81,18 @@ jobs:
           services=()
           if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then
             case "$MANUAL_SERVICE" in
-              web|core) services=("$MANUAL_SERVICE") ;;
+              web|core|recorder) services=("$MANUAL_SERVICE") ;;
               both) services=(web core) ;;
+              all) services=(web core recorder) ;;
               *) exit 1 ;;
             esac
           elif [[ "$BEFORE" =~ ^0+$ ]] || ! git cat-file -e "$BEFORE^{commit}" 2>/dev/null; then
-            services=(web core)
+            services=(web core recorder)
           else
             changed=$(git diff --name-only "$BEFORE" "$GITHUB_SHA")
             if grep -Eq '^(frontend/|\.dockerignore$)' <<< "$changed"; then services+=(web); fi
             if grep -Eq '^(backend/|\.dockerignore$)' <<< "$changed"; then services+=(core); fi
+            if grep -Eq '^(recorder/|\.dockerignore$)' <<< "$changed"; then services+=(recorder); fi
           fi
           echo "services=${services[*]}" >> "$GITHUB_OUTPUT"
       - name: Authenticate to AWS
