@@ -1,13 +1,13 @@
 # smartlab-app
 
-Camera RTSP monitoring for the SmartLab room: live view, YOLO people counting through an HTTP API, occupancy history and 7-day video playback.
+Camera RTSP monitoring for the SmartLab room: live view, YOLO people counting through an HTTP API, occupancy history and 72-hour video playback.
 
 ```
 smartlab-app/
 ├── relay (compose) # MediaMTX: the only client of the camera; core and recorder read rtsp://relay:8554/cam
 ├── frontend/      # HTML/CSS/JS + Nginx (port 8080), proxies the API to core
 ├── backend/       # core: RTSP capture, YOLO API client, MJPEG/HTTP API, SQLite history (port 7474)
-├── recorder/      # FFmpeg ~30 s MP4 clips, 7-day retention (own RTSP connection)
+├── recorder/      # FFmpeg ~30 s MP4 clips, 72-hour retention (own RTSP connection)
 ├── ops/           # backup.sh, restore-check.sh, smoke.sh
 ├── tests/         # unit tests
 ├── .github/workflows/
@@ -28,7 +28,7 @@ pip install -r backend/requirements.txt
 ops/smoke.sh              # requires curl and Python with OpenCV
 ```
 
-Open http://localhost:8080. A clip appears about 30 s after the recorder starts. Only the relay needs the camera credentials. The Recorder uses FFmpeg with ffconcat file options (the system FFmpeg 4.4 build failed this check, FFmpeg 9 worked). Both readers and cleanup use the clip end time with a 168-hour cutoff. At 1 Mbit/s, seven days of video require about 75.6 GB plus overhead and free space. SQLite history has separate, unlimited retention.
+Open http://localhost:8080. A clip appears about 30 s after the recorder starts. Only the relay needs the camera credentials. The Recorder uses FFmpeg with ffconcat file options (the system FFmpeg 4.4 build failed this check, FFmpeg 9 worked). Both readers and cleanup use the clip end time with a 72-hour cutoff. At 1 Mbit/s, 72 hours of video require about 32.4 GB plus overhead and free space. SQLite history has separate, unlimited retention.
 
 For monitoring, `smartlab_recording_clips` counts completed clips in the mounted archive and `smartlab_last_clip_age_seconds` measures time since the latest clip ended. It is NaN without a clip. Only enable recording alerts on deployments with a mounted archive.
 
