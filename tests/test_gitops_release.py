@@ -22,6 +22,15 @@ class GitOpsReleaseTests(unittest.TestCase):
         self.core.write_text(f"image: {registry}/smartlab-core:old\n")
         self.release_file = self.repo / "images.tsv"
 
+    def test_backup_first_release_stays_suspended(self):
+        path = self.repo / "charts/smartlab-backup/values-staging.yaml"
+        path.parent.mkdir()
+        path.write_text('image: ""\nbackup:\n  suspend: true\n')
+        image = f"{registry}/smartlab-backup@sha256:" + "b" * 64
+        self.release_file.write_text(f"backup\t{image}\n")
+        update_images(self.repo, self.release_file)
+        self.assertEqual(path.read_text(), f"image: {image}\nbackup:\n  suspend: true\n")
+
     def test_web_release_preserves_core(self):
         image = f"{registry}/smartlab-web@sha256:" + "a" * 64
         self.release_file.write_text(f"web\t{image}\n")

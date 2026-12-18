@@ -7,7 +7,7 @@ on:
         description: Image to release from main
         required: true
         type: choice
-        options: [web, core, recorder, both, all]
+        options: [web, core, recorder, backup, both, all]
   pull_request:
   push:
     branches: [main]
@@ -39,6 +39,7 @@ jobs:
         service:
           - { name: web, file: frontend/Dockerfile }
           - { name: core, file: backend/Dockerfile }
+          - { name: backup, file: backup/Dockerfile }
           - { name: recorder, file: recorder/Dockerfile }
     steps:
       - uses: actions/checkout@v4
@@ -81,17 +82,18 @@ jobs:
           services=()
           if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then
             case "$MANUAL_SERVICE" in
-              web|core|recorder) services=("$MANUAL_SERVICE") ;;
+              web|core|recorder|backup) services=("$MANUAL_SERVICE") ;;
               both) services=(web core) ;;
-              all) services=(web core recorder) ;;
+              all) services=(web core recorder backup) ;;
               *) exit 1 ;;
             esac
           elif [[ "$BEFORE" =~ ^0+$ ]] || ! git cat-file -e "$BEFORE^{commit}" 2>/dev/null; then
-            services=(web core recorder)
+            services=(web core recorder backup)
           else
             changed=$(git diff --name-only "$BEFORE" "$GITHUB_SHA")
             if grep -Eq '^(frontend/|\.dockerignore$)' <<< "$changed"; then services+=(web); fi
             if grep -Eq '^(backend/|\.dockerignore$)' <<< "$changed"; then services+=(core); fi
+            if grep -Eq '^(backup/|\.dockerignore$)' <<< "$changed"; then services+=(backup); fi
             if grep -Eq '^(recorder/|\.dockerignore$)' <<< "$changed"; then services+=(recorder); fi
           fi
           echo "services=${services[*]}" >> "$GITHUB_OUTPUT"
