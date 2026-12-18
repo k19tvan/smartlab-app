@@ -40,7 +40,11 @@ class BackupTests(unittest.TestCase):
             shutil.rmtree(backup)
             verify(True)
             line = checksum.read_text()
-            for invalid in (line * 2, line.replace(copy.name, "wrong.sqlite3"), ""):
+            for marker in ("  ", " *"):
+                checksum.write_text(line[:64] + marker + copy.name + "\n")
+                verify(True)
+            for invalid in (line * 2, line.replace(copy.name, "wrong.sqlite3"),
+                            line[:64] + " ?" + copy.name + "\n", ""):
                 checksum.write_text(invalid)
                 verify(False)
             checksum.unlink()

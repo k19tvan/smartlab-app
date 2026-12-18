@@ -10,6 +10,7 @@ trap 'rm -rf "$work"' EXIT
 cp -- "$snapshot" "$work/restore.sqlite3"
 python3 - "$work/restore.sqlite3" "$snapshot" <<'PY'
 import hashlib
+import re
 import sqlite3
 import sys
 from pathlib import Path
@@ -19,9 +20,11 @@ copy, original = map(Path, sys.argv[1:])
 lines = Path(str(original) + ".sha256").read_text().splitlines()
 if len(lines) != 1:
     raise SystemExit("Expected one SHA-256 entry")
-expected, separator, name = lines[0].partition("  ")
-if not separator or Path(name).name != original.name:
+# GNU sha256sum uses either a space (text) or '*' (binary) after its separator.
+entry = re.fullmatch(r"([0-9a-f]{64}) [ *](.+)", lines[0])
+if not entry or Path(entry[2]).name != original.name:
     raise SystemExit("Snapshot name mismatch")
+expected = entry[1]
 digest = hashlib.sha256()
 with copy.open("rb") as source:
     for block in iter(lambda: source.read(1024 * 1024), b""):
