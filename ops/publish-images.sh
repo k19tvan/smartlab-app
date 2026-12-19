@@ -12,6 +12,7 @@ for service in "${services[@]}"; do
   case "$service" in
     web) dockerfile=frontend/Dockerfile ;;
     core) dockerfile=backend/Dockerfile ;;
+    backup) dockerfile=backup/Dockerfile ;;
     recorder) dockerfile=recorder/Dockerfile ;;
     *) echo "Unsupported service: $service" >&2; exit 1 ;;
   esac
