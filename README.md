@@ -83,6 +83,39 @@ same main commit. The GitOps workflow opens a separate Staging PR for each one.
 Review and roll back each service independently. A retry skips an existing
 branch with the same image and stops on a conflicting digest.
 
+### Migrate the publisher to a GitHub App
+
+Merge the GitOps workflow that validates one service per branch first. In
+`smartlab-app`, the publisher runs only on `main` after tests, builds and
+Compose checks pass. The GitOps workflow validates the change and opens the
+PR using its own repository token.
+
+1. Create a dedicated GitHub App with only **Contents** read and write access
+   and the required metadata access. Install it only on
+   `k19tvan/smartlab-gitops`. The publisher uses this permission to push
+   release branches. The permission itself applies to the whole repository.
+2. In **smartlab-app → Settings → Secrets and variables → Actions**, set
+   repository variables `GITOPS_REPOSITORY=k19tvan/smartlab-gitops`,
+   `AWS_ACCOUNT_ID=735750518195` and `AWS_REGION=ap-southeast-2`. These are
+   the defaults for existing installations. CI rejects other destinations.
+   Keep the existing `AWS_RELEASE_ROLE_ARN` for AWS OIDC.
+3. Store the App's PEM private key as the repository secret
+   `GITOPS_APP_PRIVATE_KEY`. Set the repository variable
+   `GITOPS_APP_CLIENT_ID` to its client ID **last** to enable the App.
+   With no client ID, the workflow continues to use `GITOPS_DEPLOY_KEY`.
+   With a client ID, missing credentials or an App failure stop the release.
+4. Verify the next changed service creates one release branch, a passing
+   GitOps validation run and a single-service PR. An unchanged digest is
+   skipped. After verification remove the legacy deploy key from GitOps and
+   its secret from App. To revert during migration while both keys are
+   available, explicitly unset `GITOPS_APP_CLIENT_ID`.
+
+The [installation token action](https://github.com/actions/create-github-app-token/tree/v3.5.0)
+requests only `contents: write` for the validated GitOps repository and revokes
+the short-lived token at job cleanup. [Checkout](https://github.com/actions/checkout/tree/v7.0.1)
+manages the Git credentials for the push. Never store an installation token
+as a repository secret.
+
 ## SQLite backup and verification
 
 Run on a host with read access to the history volume. Keep the checksum with the backup in trusted storage. Verify the downloaded pair in isolation before any recovery. This command never overwrites the live database.
