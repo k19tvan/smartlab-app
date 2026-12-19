@@ -1,6 +1,7 @@
 """Create a consistent SQLite snapshot and prepare an immutable S3 object key."""
 import base64
 import hashlib
+import os
 import sqlite3
 import uuid
 from contextlib import closing
@@ -9,8 +10,17 @@ from pathlib import Path
 
 
 def snapshot(source, work):
-    start = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+    if not source.is_absolute() or not source.is_file():
+        raise ValueError("DATABASE_PATH must be an absolute path to an existing SQLite file")
     target = work / "history.sqlite3"
+    # Check before unlinking the snapshot or writing any metadata. samefile also
+    # catches aliases through symlinks, hard links and bind mounts.
+    outputs = [target, work / "schema", work / "key", work / "checksum"]
+    outputs.extend(work / (target.name + suffix) for suffix in ("-wal", "-shm", "-journal"))
+    if any(path.exists() and source.samefile(path) for path in outputs):
+        raise ValueError("DATABASE_PATH conflicts with a backup output")
+
+    start = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
     target.unlink(missing_ok=True)
     with closing(sqlite3.connect(source.as_uri() + "?mode=ro", uri=True)) as src:
         with closing(sqlite3.connect(target)) as dst:
@@ -32,5 +42,10 @@ def snapshot(source, work):
     print(key, "sha256", digest.hex(), "rows", count, "latest", latest)
 
 
+def main(work=Path("/work")):
+    source = Path(os.environ.get("DATABASE_PATH", "/data/history/history.sqlite3"))
+    snapshot(source, work)
+
+
 if __name__ == "__main__":
-    snapshot(Path("/data/history/history.sqlite3"), Path("/work"))
+    main()
