@@ -1,3 +1,3 @@
-opencv-python-headless>=4.10,<6,!=4.13.0.90
-numpy>=1.26,<3
-tzdata>=2025.2
+# Full Python test environment used by the CI job.
+-r core-requirements.txt
+-r ../api/requirements.txt
