@@ -75,6 +75,14 @@ pip install -r backend/requirements.txt
 PYTHONPATH=backend python -m unittest discover -s tests -v
 ```
 
+## Staging releases
+
+The publisher validates all image digests before pushing. Each changed service
+gets its own GitOps branch named `release/staging-<commit>-<service>` from the
+same main commit. The GitOps workflow opens a separate Staging PR for each one.
+Review and roll back each service independently. A retry skips an existing
+branch with the same image and stops on a conflicting digest.
+
 ## SQLite backup and verification
 
 Run on a host with read access to the history volume. Keep the checksum with the backup in trusted storage. Verify the downloaded pair in isolation before any recovery. This command never overwrites the live database.
