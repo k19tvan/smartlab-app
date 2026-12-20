@@ -147,6 +147,7 @@ jobs:
           owner: k19tvan
           repositories: smartlab-gitops
           permission-contents: write
+          permission-pull-requests: write
       - name: Check out GitOps with the GitHub App
         if: steps.plan.outputs.services != '' && env.GITOPS_APP_CLIENT_ID != ''
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -163,6 +164,8 @@ jobs:
           ssh-key: ${{ secrets.GITOPS_DEPLOY_KEY }}
           ref: main
           path: smartlab-gitops
-      - name: Push one GitOps promotion branch per service
+      - name: Push verified branches and propose each service with the GitHub App
         if: steps.plan.outputs.services != ''
+        env:
+          GH_TOKEN: ${{ steps.gitops-token.outputs.token }}
         run: python3 ops/update-gitops-images.py --propose smartlab-gitops "$RUNNER_TEMP/smartlab-images.tsv" "$GITHUB_SHA"

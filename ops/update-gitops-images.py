@@ -1,12 +1,50 @@
 """Update only the image declarations owned by the SmartLab release workflow."""
 
+import json
+import os
 import re
 import subprocess
 import sys
 from pathlib import Path
+from urllib.parse import urlencode
 
 REGISTRY = "735750518195.dkr.ecr.ap-southeast-2.amazonaws.com"
 SERVICES = {"web", "core", "recorder", "backup"}
+TARGET = "k19tvan/smartlab-gitops"
+
+
+def api(path, body=None):
+    # gh reads only the installation token in GH_TOKEN. Never pass it as a command argument.
+    args = ["gh", "api", "--hostname", "github.com", f"repos/{TARGET}/{path}"]
+    if body:
+        args += ["--method", "POST", "--input", "-"]
+    result = subprocess.run(args, input=json.dumps(body).encode() if body else None,
+                            capture_output=True, timeout=40, check=True)
+    return json.loads(result.stdout)
+
+
+def propose_pr(service, sha, expected_head):
+    if service not in SERVICES or not all(re.fullmatch("[0-9a-f]{40}", s) for s in (sha, expected_head)):
+        raise ValueError("Unexpected staging proposal")
+    branch = f"release/staging-{sha}-{service}"
+    if api(f"git/ref/heads/{branch}")["object"]["sha"] != expected_head:
+        raise ValueError("Staging branch changed before PR creation")
+    query = urlencode(dict(base="main", head="k19tvan:" + branch, state="all", per_page=2))
+    matches = api("pulls?" + query)
+    if len(matches) > 1:
+        raise ValueError("Ambiguous staging PR history")
+    if matches:
+        pr = matches[0]
+    else:
+        pr = api("pulls", dict(base="main", head=branch,
+                 title=f"Deploy SmartLab {service} to staging {sha[:12]}",
+                 body=f"Source k19tvan/smartlab-app@{sha}. Review the single staging image digest, "
+                      "then verify Argo CD sync and run the staging checks."))
+    if (pr["state"] != "open" or pr["head"]["sha"] != expected_head or pr["head"]["ref"] != branch
+            or pr["base"]["ref"] != "main" or any(pr[side]["repo"]["full_name"] != TARGET
+                                                  for side in ("head", "base"))):
+        raise ValueError("Review the closed or changed GitOps PR before retrying")
+    print(f"Staging {service} proposed in {TARGET}#{int(pr['number'])}")
 
 
 def plan_images(repo: Path, release_file: Path) -> dict[Path, str]:
@@ -42,10 +80,12 @@ def update_images(repo: Path, release_file: Path) -> None:
         path.write_text(contents, encoding="utf-8")
 
 
-def propose(repo: Path, release_file: Path, sha: str) -> None:
+def propose(repo: Path, release_file: Path, sha: str, *, with_app=False) -> None:
     """Run only in the publisher's fresh clone. Each commit has the same base."""
     if not re.fullmatch("[0-9a-f]{40}", sha):
         raise ValueError("Invalid source SHA")
+    if with_app and not os.environ.get("GH_TOKEN"):
+        raise ValueError("Missing GitHub App installation token")
 
     def git_bytes(*args):
         return subprocess.check_output(["git", "-C", str(repo), *args])
@@ -85,8 +125,11 @@ def propose(repo: Path, release_file: Path, sha: str) -> None:
             continue
         if git("ls-remote", "--heads", "origin", ref):
             verify_existing(ref, rel, service, contents)
-            print(f"::warning::Branch {branch} already exists. Verify the GitOps PR. "
-                  "If missing, check the GitOps push run for this branch.")
+            if with_app:
+                propose_pr(service, sha, git("rev-parse", "FETCH_HEAD"))
+            else:
+                print(f"::warning::Branch {branch} already exists. Verify the GitOps PR. "
+                      "If missing, check the GitOps push run for this branch.")
             continue
         git("switch", "--create", branch, base)
         path.write_text(contents, encoding="utf-8")
@@ -96,12 +139,15 @@ def propose(repo: Path, release_file: Path, sha: str) -> None:
         git("-c", "user.name=SmartLab Release", "-c", "user.email=smartlab-release@users.noreply.github.com",
             "commit", "-m", f"Deploy {service} to staging from {sha[:12]}")
         git("push", "origin", f"HEAD:{ref}")
+        if with_app:
+            propose_pr(service, sha, git("rev-parse", "HEAD"))
         git("switch", "--detach", base)
 
 
 if __name__ == "__main__":
     if len(sys.argv) == 5 and sys.argv[1] == "--propose":
-        propose(Path(sys.argv[2]), Path(sys.argv[3]), sys.argv[4])
+        propose(Path(sys.argv[2]), Path(sys.argv[3]), sys.argv[4],
+                with_app=bool(os.getenv("GITOPS_APP_CLIENT_ID")))
     elif len(sys.argv) == 3:
         update_images(Path(sys.argv[1]), Path(sys.argv[2]))
     else:
