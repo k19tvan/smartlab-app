@@ -43,7 +43,7 @@ The smoke check requires a fresh, advancing frame counter, a decodable JPEG, a v
 | `YOLO_API_KEY` | core | Bearer key for the YOLO API |
 | `YOLO_API_TIMEOUT` | core | Seconds to wait per call (default 2) |
 | `INFERENCE_FPS` | core | Max frames/s sent to YOLO, `0 < n <= 10` (default 2) |
-| `DATABASE_PATH` | core | Set in `docker-compose.yaml` to `/data/history/history.sqlite3` |
+| `DATABASE_PATH` | core, backup | Absolute SQLite history path. Both default to `/data/history/history.sqlite3` |
 | `RECORDING_PATH` | core, recorder | Set in `docker-compose.yaml` to `/data/recordings` |
 
 ## Camera access
