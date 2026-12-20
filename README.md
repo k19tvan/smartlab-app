@@ -86,15 +86,16 @@ since the branch split from `main` and stops on unexpected changes.
 
 ### Recover a staging branch without a PR
 
-The publisher cannot check PR status. If it warns that a branch already
-exists, look for an open or merged PR in `smartlab-gitops` for that exact
-branch. Check for a deliberately closed PR before starting recovery.
+In GitHub App mode the publisher verifies the remote commit and opens a PR
+for the exact service branch. Retrying a verified branch with no PR repairs
+an interrupted release. A closed PR or an unexpected commit stops the retry.
+The legacy deploy key can only push branches. If it warns that a branch already
+exists, inspect the open and closed PRs in `smartlab-gitops` before recovery.
 
 1. Inspect the branch diff and confirm the expected single staging digest.
 2. In GitOps Actions, find **Validate staging charts** for the branch push
    at its current commit. Fix any reported error and rerun the failed jobs.
-   The `propose` job runs only on push. A manual workflow dispatch or an App
-   retry on an existing branch will not open a PR.
+   For deploy-key pushes the GitOps `propose` job runs only on push.
 3. If no push run exists, open a PR from the verified branch into `main`
    and check the validation results before merging. Never force-push a retry.
 
@@ -102,13 +103,13 @@ branch. Check for a deliberately closed PR before starting recovery.
 
 Merge the GitOps workflow that validates one service per branch first. In
 `smartlab-app`, the publisher runs only on `main` after tests, builds and
-Compose checks pass. The GitOps workflow validates the change and opens the
-PR using its own repository token.
+Compose checks pass. The installation token pushes the branch and opens
+the PR. The GitOps workflow independently validates the change.
 
-1. Create a dedicated GitHub App with only **Contents** read and write access
-   and the required metadata access. Install it only on
-   `k19tvan/smartlab-gitops`. The publisher uses this permission to push
-   release branches. The permission itself applies to the whole repository.
+1. Give a dedicated GitHub App **Contents** and **Pull requests** read and write
+   access plus the required metadata access. Install it only on
+   `k19tvan/smartlab-gitops`. Review and approve both permissions on existing
+   installations before activating the new publisher.
 2. In **smartlab-app → Settings → Secrets and variables → Actions**, set
    repository variables `GITOPS_REPOSITORY=k19tvan/smartlab-gitops`,
    `AWS_ACCOUNT_ID=735750518195` and `AWS_REGION=ap-southeast-2`. These are
@@ -126,7 +127,7 @@ PR using its own repository token.
    available, explicitly unset `GITOPS_APP_CLIENT_ID`.
 
 The [installation token action](https://github.com/actions/create-github-app-token/tree/v3.5.0)
-requests only `contents: write` for the validated GitOps repository and revokes
+requests `contents: write` and `pull-requests: write` for the validated GitOps repository and revokes
 the short-lived token at job cleanup. [Checkout](https://github.com/actions/checkout/tree/v7.0.1)
 manages the Git credentials for the push. Never store an installation token
 as a repository secret.

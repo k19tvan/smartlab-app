@@ -5,6 +5,8 @@ from runpy import run_path
 from tempfile import TemporaryDirectory
 import subprocess
 import unittest
+from unittest.mock import patch, Mock
+import os
 
 release = run_path(str(Path(__file__).resolve().parents[1] / "ops" / "update-gitops-images.py"))
 registry = release["REGISTRY"]
@@ -13,6 +15,51 @@ propose = release["propose"]
 
 
 class GitOpsReleaseTests(unittest.TestCase):
+    def test_app_proposes_only_expected_repository_branch_and_base(self):
+        sha, head = "1"*40, "2"*40
+        branch = f"release/staging-{sha}-web"
+        repo = {"full_name": "k19tvan/smartlab-gitops"}
+        pr = dict(number=9, state="open", head=dict(sha=head, ref=branch, repo=repo),
+                  base=dict(ref="main", repo=repo))
+        remote = {"object": {"sha": head}}
+        fn = release["propose_pr"]
+        for existing in ([], [pr]):
+            call = Mock(side_effect=[remote, existing, pr])
+            with patch.dict(fn.__globals__, api=call):
+                fn("web", sha, head)
+            self.assertEqual(call.call_count, 2 if existing else 3)
+            self.assertEqual(call.call_args_list[0].args, ("git/ref/heads/" + branch,))
+            self.assertIn("state=all", call.call_args_list[1].args[0])
+            if not existing:
+                path, payload = call.call_args.args
+                self.assertEqual((path, payload["head"], payload["base"]), ("pulls", branch, "main"))
+                self.assertIn(sha, payload["body"])
+        for replies in ([{"object": {"sha": "3"*40}}], [remote, [pr, pr]],
+                        [remote, [dict(pr, state="closed")]],
+                        [remote, [dict(pr, head=dict(pr["head"], sha="3"*40))]],
+                        [remote, [dict(pr, head=dict(pr["head"], repo={"full_name":"another/fork"}))]]):
+            call = Mock(side_effect=replies)
+            with patch.dict(fn.__globals__, api=call), self.assertRaises(ValueError):
+                fn("web", sha, head)
+            self.assertLessEqual(call.call_count, 2)
+
+    def test_app_push_and_retry_use_verified_head_and_require_token(self):
+        sha = "1"*40
+        self.web.write_text(f"image: {registry}/smartlab-web@sha256:{'0'*64}\n")
+        self.release_file.write_text(f"web\t{registry}/smartlab-web@sha256:{'b'*64}\n")
+        clone = self.publisher_clone()
+        notify = Mock()
+        with patch.dict(propose.__globals__, propose_pr=notify), patch.dict(os.environ, GH_TOKEN=""):
+            with self.assertRaisesRegex(ValueError, "installation token"):
+                propose(clone, self.release_file, sha, with_app=True)
+            self.assertEqual(self.git("branch", "--format=%(refname:short)"), "main")
+            os.environ["GH_TOKEN"] = "fixture"
+            for attempt in range(2):
+                propose(clone, self.release_file, sha, with_app=True)
+                head = self.git("rev-parse", f"release/staging-{sha}-web")
+                notify.assert_called_once_with("web", sha, head)
+                notify.reset_mock()
+
     def setUp(self):
         directory = TemporaryDirectory()
         self.addCleanup(directory.cleanup)
