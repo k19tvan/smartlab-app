@@ -80,8 +80,23 @@ PYTHONPATH=backend python -m unittest discover -s tests -v
 The publisher validates all image digests before pushing. Each changed service
 gets its own GitOps branch named `release/staging-<commit>-<service>` from the
 same main commit. The GitOps workflow opens a separate Staging PR for each one.
-Review and roll back each service independently. A retry skips an existing
-branch with the same image and stops on a conflicting digest.
+Review and roll back each service independently. A retry leaves an existing
+branch untouched. It checks that only the expected service image changed
+since the branch split from `main` and stops on unexpected changes.
+
+### Recover a staging branch without a PR
+
+The publisher cannot check PR status. If it warns that a branch already
+exists, look for an open or merged PR in `smartlab-gitops` for that exact
+branch. Check for a deliberately closed PR before starting recovery.
+
+1. Inspect the branch diff and confirm the expected single staging digest.
+2. In GitOps Actions, find **Validate staging charts** for the branch push
+   at its current commit. Fix any reported error and rerun the failed jobs.
+   The `propose` job runs only on push. A manual workflow dispatch or an App
+   retry on an existing branch will not open a PR.
+3. If no push run exists, open a PR from the verified branch into `main`
+   and check the validation results before merging. Never force-push a retry.
 
 ### Migrate the publisher to a GitHub App
 

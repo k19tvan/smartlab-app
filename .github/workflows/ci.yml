@@ -145,7 +145,7 @@ jobs:
           client-id: ${{ env.GITOPS_APP_CLIENT_ID }}
           private-key: ${{ secrets.GITOPS_APP_PRIVATE_KEY }}
           owner: k19tvan
-          repositories: ${{ env.GITOPS_REPOSITORY }}
+          repositories: smartlab-gitops
           permission-contents: write
       - name: Check out GitOps with the GitHub App
         if: steps.plan.outputs.services != '' && env.GITOPS_APP_CLIENT_ID != ''

@@ -47,8 +47,29 @@ def propose(repo: Path, release_file: Path, sha: str) -> None:
     if not re.fullmatch("[0-9a-f]{40}", sha):
         raise ValueError("Invalid source SHA")
 
+    def git_bytes(*args):
+        return subprocess.check_output(["git", "-C", str(repo), *args])
+
     def git(*args):
-        return subprocess.check_output(["git", "-C", str(repo), *args], text=True).strip()
+        return git_bytes(*args).decode().strip()
+
+    def verify_existing(ref, rel, service, contents):
+        # Checkout is shallow by default. A retry can follow unrelated main commits.
+        if git("rev-parse", "--is-shallow-repository") == "true":
+            git("fetch", "--no-tags", "--unshallow", "origin", "refs/heads/main")
+        git("fetch", "--no-tags", "origin", ref)
+        common = git("merge-base", base, "FETCH_HEAD")
+        diff = git("diff", "--raw", "--no-abbrev", "--no-renames", "-z", common, "FETCH_HEAD", "--")
+        change = re.fullmatch(r":100644 100644 ([0-9a-f]+) ([0-9a-f]+) M\x00" + re.escape(rel) + r"\x00", diff)
+        if not change:
+            raise ValueError(f"Expected only {rel} to change on {ref}")
+        before, after = (git_bytes("cat-file", "blob", blob) for blob in change.groups())
+        image = re.search(rb"^image:.*$", contents.encode(), re.M)[0]
+        if re.findall(rb"^image:.*$", after, re.M) != [image]:
+            raise ValueError(f"Existing branch has a different {service} image")
+        expected, count = re.subn(rb"^image:.*$", image, before, flags=re.M)
+        if count != 1 or expected != after:
+            raise ValueError(f"Unexpected changes outside the image in {rel} on {ref}")
 
     base = git("rev-parse", "refs/remotes/origin/main")
     if git("rev-parse", "HEAD") != base or git("status", "--porcelain"):
@@ -59,15 +80,13 @@ def propose(repo: Path, release_file: Path, sha: str) -> None:
         branch = f"release/staging-{sha}-{service}"
         ref = f"refs/heads/{branch}"
         rel = path.relative_to(repo).as_posix()
-        if git("ls-remote", "--heads", "origin", ref):
-            git("fetch", "--no-tags", "origin", ref)
-            existing = git("show", f"FETCH_HEAD:{rel}")
-            if re.findall(r"^image:.*$", existing, re.M) != re.findall(r"^image:.*$", contents, re.M):
-                raise ValueError(f"Existing branch has a different {service} image")
-            print(f"Already proposed {branch}")
-            continue
         if path.read_text(encoding="utf-8") == contents:
             print(f"{service} already uses this digest")
+            continue
+        if git("ls-remote", "--heads", "origin", ref):
+            verify_existing(ref, rel, service, contents)
+            print(f"::warning::Branch {branch} already exists. Verify the GitOps PR. "
+                  "If missing, check the GitOps push run for this branch.")
             continue
         git("switch", "--create", branch, base)
         path.write_text(contents, encoding="utf-8")
