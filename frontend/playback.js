@@ -16,13 +16,15 @@
 
   async function show(time, play = true) {
     const token = ++generation;
+    // Stop the previous clip before its ended event can supersede this seek.
+    clearVideo();
+    status.textContent = 'Đang tải danh sách video…';
     try {
       const response = await fetch('api/recordings', {cache: 'no-store'});
       if (!response.ok) throw new Error();
       const clips = await response.json();
       if (token !== generation) return;
       const clip = time == null ? clips.at(-1) : clips.find(([start, end]) => start <= time && time < end);
-      clearVideo();
       if (!clip) {
         status.textContent = clips.length ? 'Không có video tại thời điểm đã chọn.' : 'Chưa có đoạn video hoàn tất.';
         return;
