@@ -11,6 +11,7 @@ import subprocess
 import tempfile
 import threading
 import time
+from collections import Counter
 from pathlib import Path
 
 ROOT = Path(os.environ.get("RECORDING_PATH", "/data/recordings"))
@@ -22,10 +23,17 @@ PART = re.compile(r"part-\d+\.mp4")
 
 def prune(root, now_ms):
     cutoff = now_ms - RETENTION_MS
+    failures = Counter()
     for path in root.glob("*.mp4"):
         match = NAME.fullmatch(path.name)
         if match and int(match[2]) <= cutoff:
-            path.unlink(missing_ok=True)
+            try:
+                path.unlink(missing_ok=True)
+            except OSError as exc:
+                # Retry on the next scan without blocking other expired clips.
+                failures[type(exc).__name__] += 1
+    if failures:
+        print("Retention delete failures", dict(failures), flush=True)
 
 
 def cleanup():
