@@ -21,6 +21,15 @@ server {
         return 404;
     }
 
+    # Only the status endpoint participates in API rollouts.
+    location = /api/status {
+        set $status_api http://${API_UPSTREAM};
+        proxy_pass $status_api;
+        proxy_connect_timeout 2s;
+        proxy_read_timeout 4s;
+        proxy_cache off;
+    }
+
     location = /stream.mjpg {
         set $core http://${CORE_UPSTREAM};
         proxy_pass $core;
