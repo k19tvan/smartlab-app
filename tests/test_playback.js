@@ -10,7 +10,7 @@ const start = Date.parse('2026-12-21T08:00:00+07:00');
 const clips = [0, 1, 2, 3].map(i => [start + i * 30000, start + (i + 1) * 30000]);
 const source = i => 'recordings/' + clips[i].join('-') + '.mp4';
 
-function player() {
+function player(archive = clips) {
   const requests = [];
   const events = {};
   const video = {
@@ -36,15 +36,15 @@ function player() {
       elements.playbackForm.onsubmit({ preventDefault() {} });
     },
     async respond(index, status = 200) {
-      requests[index]({ ok: status === 200, status, json: async () => clips });
+      requests[index]({ ok: status === 200, status, json: async () => archive });
       await setImmediate();
     },
     leave() { events['smartlab:pagechange']({ detail: { page: 'camera' } }); },
   };
 }
 
-async function playingFirstClip() {
-  const p = player();
+async function playingFirstClip(archive = clips) {
+  const p = player(archive);
   p.seek('08:00:00');
   await p.respond(0);
   p.video.onloadedmetadata();
@@ -52,6 +52,41 @@ async function playingFirstClip() {
   assert.equal(p.video.paused, false);
   return p;
 }
+
+function adjacentClips(offset) {
+  return [clips[0], [clips[0][1] + offset, clips[1][1]]];
+}
+
+for (const offset of [14, 100, -14]) {
+  test(`autoplay handles a ${offset} ms boundary offset`, async () => {
+    const archive = adjacentClips(offset);
+    const p = await playingFirstClip(archive);
+    p.video.onended();
+    await p.respond(1);
+    assert.equal(p.video.src, 'recordings/' + archive[1].join('-') + '.mp4');
+    p.video.onloadedmetadata();
+    assert.equal(p.video.currentTime, Math.max(0, -offset) / 1000);
+    assert.equal(p.video.paused, false);
+  });
+}
+
+test('a manual seek never substitutes a later frame for a timestamp in a gap', async () => {
+  const p = await playingFirstClip(adjacentClips(14));
+  p.seek('08:00:30');
+  await p.respond(1);
+  assert.match(p.status.textContent, /Không có video/);
+  assert.equal(p.video.hasAttribute('src'), false);
+});
+
+test('autoplay does not skip a recording outage or loop back at the end of the archive', async () => {
+  for (const archive of [adjacentClips(101), adjacentClips(31531), [clips[0]]]) {
+    const p = await playingFirstClip(archive);
+    p.video.onended();
+    await p.respond(1);
+    assert.equal(p.video.hasAttribute('src'), false);
+    assert.equal(p.video.paused, true);
+  }
+});
 
 test('an old ended event cannot override a pending seek, and the new clip still advances', async () => {
   const p = await playingFirstClip();
