@@ -34,6 +34,23 @@ For monitoring, `smartlab_recording_clips` counts completed clips in the mounted
 
 The smoke check requires a fresh, advancing frame counter, a decodable JPEG, a valid YOLO count (including zero) and private probes. Run `ops/smoke.sh http://127.0.0.1:8080 --require-recordings` after the first clip when testing the recorder. Omit the flag for the Web/Core-only smoke cluster. The reported FPS is a short sample of published frames.
 
+## Check history across a Web rollout
+
+Use Python 3.11+ with the backend requirements installed. Run from the repository root on a machine with access to Web. The standalone check reads the latest 60 seconds ending at the last completed clip. Use the actual URL and a new baseline path for each rollout.
+
+```bash
+python ops/check_continuity.py check http://localhost:8080 --seconds 60
+python ops/check_continuity.py before https://smartlab.lab.test --ca ca.pem --namespace smartlab-prod --baseline before.json
+# After the approved Web rollout has returned to Stable
+python ops/check_continuity.py after https://smartlab.lab.test --ca ca.pem --namespace smartlab-prod --baseline before.json
+```
+
+Omit `--ca` when the host certificate is trusted by the OS. For a cluster, verify the current kubectl context first. With `--namespace` the tool reads Pod UIDs, container IDs, restart counts and image IDs for Core and Recorder. Omit it on both calls for a Web-only check without Kubernetes access. Keep evidence files outside source control.
+
+The tool expects a healthy live feed and a running detector. It decodes a snapshot, compares live history rows with CSV and chart totals, checks clip coverage at one-second intervals and tests HTTP 206/416 for MP4 ranges. It reports missing seconds separately from recorded seconds without valid inference. A zero count is valid. The baseline contains operational metadata only. The after check waits for a completed clip covering its start, then rechecks the entire interval including the baseline (maximum two hours). Exit code 1 indicates a failed check. Review the JSON and stderr together. Range checks do not verify decoding of every video frame. Use the GitOps rollout observer for traffic weights, revisions and latency.
+
+History sampling runs independently of SQLite commits. An in-memory queue holds up to 120 actual samples including the current transaction. A slow writer commits queued observations and their aggregates in batches. If full, new samples are dropped and counted. A process crash can lose uncommitted samples. Inspect `pending_samples` and `dropped_samples` in `/api/history/meta` or the internal metrics `smartlab_history_pending_samples` and `smartlab_history_dropped_samples_total`. The counters reset on restart. Missing observations are never backfilled with inferred values.
+
 ## Configuration (`.env`, never committed)
 
 | Variable | Used by | Meaning |

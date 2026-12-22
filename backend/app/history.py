@@ -13,6 +13,7 @@ import math
 import sqlite3
 import threading
 import time
+from collections import deque
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Callable, Iterable
@@ -84,6 +85,8 @@ class HistoryStore:
         self.lock = threading.RLock()
         self.db = None
         self.writer_status = "idle"
+        self.pending_samples = 0
+        self.dropped_samples = 0
         self.last_commit_at = None
         self.last_error = None
         self.import_state = {"status": "idle"}
@@ -186,8 +189,12 @@ class HistoryStore:
         return True
 
     def append(self, row: tuple) -> bool:
+        return bool(self.append_many([row]))
+
+    def append_many(self, rows: Iterable[tuple]) -> int:
+        """Commit a backlog atomically, including its rollups."""
         with self.lock, self.db:
-            changed = self._insert(row)
+            changed = sum(self._insert(row) for row in rows)
         self.last_commit_at = time.time()
         self.last_error = None
         return changed
@@ -201,6 +208,7 @@ class HistoryStore:
             return {"first_ts": first[0] if first else None, "last_ts": last[0] if last else None,
                     "sample_count": counts[0], "valid_count": counts[1], "imported_samples": imported,
                     "sample_seconds": 1, "retention": "all", "timezone": "Asia/Ho_Chi_Minh",
+                    "pending_samples": self.pending_samples, "dropped_samples": self.dropped_samples,
                     "writer_status": self.writer_status, "last_commit_at": self.last_commit_at,
                     "write_error": self.last_error is not None,
                     "monitor_import": dict(self.import_state)}
@@ -319,37 +327,89 @@ class HistoryStore:
 
 
 class HistoryRecorder:
-    """One sampler per camera service; browser pause/close never stops it."""
+    """Sample independently of SQLite latency. Never synthesize missed observations."""
+
+    MAX_PENDING = 120
 
     def __init__(self, store: HistoryStore, status: Callable[[], dict]):
         self.store, self.status = store, status
         self.stop = threading.Event()
-        self.thread = threading.Thread(target=self._run, name="occupancy-history", daemon=True)
+        self.ready = threading.Condition()
+        self.pending: deque[tuple] = deque()
+        self.finished = False
+        self.thread = threading.Thread(target=self._run, name="history-sampler", daemon=True)
+        self.writer = threading.Thread(target=self._write, name="history-writer", daemon=True)
 
     def start(self) -> None:
+        self.writer.start()
         self.thread.start()
 
     def close(self) -> None:
         self.stop.set()
-        self.thread.join(timeout=10)
-        if self.thread.is_alive():
-            raise RuntimeError("History writer did not stop")
+        deadline = time.monotonic() + 10
+        for worker in (self.thread, self.writer):
+            worker.join(timeout=max(0, deadline - time.monotonic()))
+            if worker.is_alive():
+                raise RuntimeError(f"{worker.name} did not stop")
+        if self.pending:
+            raise RuntimeError(f"{len(self.pending)} history samples not committed")
         self.store.writer_status = "stopped"
+
+    def _sample(self, ts: int) -> None:
+        row = observation(ts, self.status())
+        with self.ready:
+            if len(self.pending) >= self.MAX_PENDING:
+                raise BufferError("History queue full")
+            self.pending.append(row)
+            self.store.pending_samples = len(self.pending)
+            self.ready.notify()
 
     def _run(self) -> None:
         previous = None
-        last_log = 0.0
-        while not self.stop.is_set():
-            ts = math.floor(time.time())
-            if ts != previous:
-                try:
-                    self.store.append(observation(ts, self.status()))
-                    self.store.writer_status = "recording"
+        try:
+            while not self.stop.is_set():
+                ts = math.floor(time.time())
+                if ts != previous:
+                    try:
+                        self._sample(ts)
+                    except Exception as error:
+                        self.store.dropped_samples += 1
+                        self.store.last_error = type(error).__name__
+                        self.store.writer_status = "error"
+                        if self.store.dropped_samples % 60 == 1:
+                            print(f"History sample dropped: {type(error).__name__}", flush=True)
                     previous = ts
-                except Exception as error:
-                    self.store.last_error = type(error).__name__
-                    self.store.writer_status = "error"
-                    if time.monotonic() - last_log > 60:
-                        print(f"History write failed: {type(error).__name__}", flush=True)
-                        last_log = time.monotonic()
-            self.stop.wait(max(0.05, 1.01 - time.time() % 1))
+                self.stop.wait(max(0.05, ts + 1.01 - time.time()))
+        finally:
+            with self.ready:
+                self.finished = True
+                self.ready.notify()
+
+    def _write(self) -> None:
+        last_log = None
+        while True:
+            with self.ready:
+                self.ready.wait_for(lambda: self.pending or self.finished)
+                if not self.pending:
+                    return
+                batch = list(self.pending)
+            # Keep entries queued until commit, without holding the sampler lock.
+            try:
+                self.store.append_many(batch)
+            except Exception as error:
+                self.store.last_error = type(error).__name__
+                self.store.writer_status = "error"
+                now = time.monotonic()
+                if last_log is None or now - last_log >= 60:
+                    print(f"History write failed: {type(error).__name__}", flush=True)
+                    last_log = now
+                if self.finished:
+                    print(f"History shutdown: {len(self.pending)} uncommitted samples", flush=True)
+                    return
+                self.stop.wait(1)
+                continue
+            with self.ready:
+                for _ in batch:
+                    self.pending.popleft()
+                self.store.pending_samples = len(self.pending)
+                self.store.writer_status = "recording"
