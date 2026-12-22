@@ -54,6 +54,8 @@ def metrics_text(status: dict, history=None, recording_root=None) -> bytes:
         ("smartlab_inference_fps", number(status["inference_fps"])),
         ("smartlab_people_count", number(status["raw_count"])),
         ("smartlab_inference_ms", number(status["inference_ms"])),
+        ("smartlab_history_pending_samples", history.pending_samples if history else 0),
+        ("smartlab_history_dropped_samples_total", history.dropped_samples if history else 0),
         ("smartlab_history_write_error", int(history is not None and history.last_error is not None)),
     ]
     if recording_root is not None:

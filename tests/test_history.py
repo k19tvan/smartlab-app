@@ -162,6 +162,75 @@ class HistoryTests(unittest.TestCase):
         self.assertEqual(result['meta']['sample_count'], 0)
         self.assertTrue(all(item['mean'] is None for item in result['points']))
 
+    def test_slow_commit_does_not_block_sampling_or_shutdown_flush(self):
+        entered = threading.Event()
+        release = threading.Event()
+        three_samples = threading.Event()
+        sampled = []
+        original = self.store.append_many
+
+        def status():
+            sampled.append(len(sampled))
+            if len(sampled) == 3:
+                three_samples.set()
+            return dict(camera_online=True, online=True, inference_state="running",
+                        raw_count=sampled[-1])
+
+        def delayed_commit(batch):
+            entered.set()
+            release.wait(6)
+            return original(batch)
+
+        recorder = HistoryRecorder(self.store, status)
+        with patch.object(self.store, 'append_many', delayed_commit):
+            recorder.start()
+            try:
+                self.assertTrue(entered.wait(1))
+                self.assertTrue(three_samples.wait(4))
+                self.assertEqual(self.store.meta()['sample_count'], 0)
+            finally:
+                release.set()
+                recorder.close()
+        rows = self.store.db.execute('SELECT ts,raw_count FROM observations ORDER BY ts').fetchall()
+        self.assertEqual([r['raw_count'] for r in rows], sampled)
+        self.assertEqual(self.store.pending_samples, 0)
+        self.assertFalse(recorder.writer.is_alive())
+
+    def test_batch_rollback_and_retry_do_not_duplicate_rollups(self):
+        with self.assertRaises(ValueError):
+            self.store.append_many([row(BASE, 2), row(BASE+1, -1)])
+        self.assertEqual(self.store.meta()['sample_count'], 0)
+        batch = [row(BASE, 2), row(BASE+1, None)]
+        self.assertEqual(self.store.append_many(batch), 2)
+        self.assertEqual(self.store.append_many(batch), 0)
+        self.assertEqual(self.store.meta()['valid_count'], 1)
+
+    def test_queue_overflow_and_transient_failure_keep_original_sample(self):
+        recorder = HistoryRecorder(self.store, lambda: dict(
+            camera_online=True, online=True, raw_count=0, inference_state="running"))
+        recorder.MAX_PENDING = 1
+        recorder._sample(BASE)
+        with self.assertRaises(BufferError):
+            recorder._sample(BASE+1)
+        attempts = []
+        original = self.store.append_many
+
+        def fail_once(batch):
+            attempts.append(batch)
+            if len(attempts) == 1:
+                raise OSError('temporary failure')
+            result = original(batch)
+            recorder.finished = True
+            return result
+
+        with patch.object(self.store, 'append_many', fail_once):
+            recorder.stop.set()
+            recorder._write()
+        self.assertEqual(attempts[0], attempts[1])
+        self.assertEqual(self.store.rows(BASE, BASE+2)['rows'][0]['raw_count'], 0)
+        self.assertIsNone(self.store.last_error)
+        self.assertEqual(self.store.pending_samples, 0)
+
     def test_recorder_runs_without_any_browser_and_stops_cleanly(self):
         status = lambda: {'online':True,'camera_online':True,'inference_state':'running','raw_count':2,'smoothed_count':2.,'inference_ms':90}
         recorder = HistoryRecorder(self.store,status)
