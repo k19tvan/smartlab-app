@@ -1,12 +1,14 @@
 """HTTP client for the external YOLO detection API (POST raw JPEG, Bearer auth)."""
 from __future__ import annotations
 
+import http.client
 import json
 import math
 import time
 import urllib.error
 import urllib.request
 from dataclasses import asdict, dataclass
+from urllib.parse import urlsplit
 
 import cv2
 import numpy as np
@@ -47,32 +49,77 @@ class YoloClient:
             raise ValueError("YOLO_API_TIMEOUT must be positive")
         if send_width < 32:
             raise ValueError("send_width is too small")
+        endpoint = urlsplit(url)
+        if not endpoint.hostname or endpoint.username is not None or endpoint.fragment:
+            raise ValueError("Expected a YOLO endpoint without embedded credentials or fragment")
         self.url, self.api_key, self.timeout = url, api_key, timeout
+        # A single inference worker owns this connection. HTTP/1.0 peers and
+        # explicit Connection: close responses reconnect on the next request.
+        connection = http.client.HTTPSConnection if endpoint.scheme == "https" else http.client.HTTPConnection
+        self._http = connection(endpoint.hostname, endpoint.port, timeout=timeout)
+        self._target = endpoint.path or "/"
+        if endpoint.query:
+            self._target += "?" + endpoint.query
+        # Respect existing proxy routing. Only pool direct connections.
+        self._via_proxy = bool(urllib.request.getproxies().get(endpoint.scheme)
+                               and not urllib.request.proxy_bypass(endpoint.netloc))
+        self._last_response = 0.0
         self.send_width, self.jpeg_quality = send_width, jpeg_quality
         self.model: str | None = None
         self.imgsz: int | None = None
+
+    def close(self) -> None:
+        self._http.close()
+
+    def _request(self, body: bytes, headers: dict[str, str]) -> http.client.HTTPResponse:
+        if self._via_proxy:
+            request = urllib.request.Request(self.url, data=body, headers=headers, method="POST")
+            return urllib.request.urlopen(request, timeout=self.timeout)
+        self._http.request("POST", self._target, body=body, headers=headers)
+        return self._http.getresponse()
+
+    def _post(self, body: bytes) -> dict:
+        headers = {"Content-Type": "image/jpeg"}
+        if self.api_key:
+            headers["Authorization"] = f"Bearer {self.api_key}"
+        # Avoid racing the lab gateway's idle timeout after a camera interruption.
+        if time.monotonic() - self._last_response >= 4:
+            self.close()
+        try:
+            with self._request(body, headers) as response:
+                if response.status != 200:
+                    raise YoloError(f"HTTP {response.status}")
+                limit = 8 * 1024 * 1024
+                data = response.read(limit + 1)
+                if len(data) > limit or response.length:
+                    raise YoloError("Oversized or incomplete detection response")
+                payload = json.loads(data)
+        except urllib.error.HTTPError as error:
+            error.close()
+            raise YoloError(f"HTTP {error.code}") from None
+        except YoloError:
+            self.close()
+            raise
+        except (http.client.HTTPException, OSError, ValueError) as error:
+            # Do not replay POSTs after a disconnect or log credentials.
+            self.close()
+            raise YoloError(type(error).__name__) from None
+        self._last_response = time.monotonic()
+        return payload
 
     def detect(self, image: np.ndarray) -> Detection:
         height, width = image.shape[:2]
         scale = min(1.0, self.send_width / width)
         if scale < 1:
             image = cv2.resize(image, (self.send_width, round(height * scale)), interpolation=cv2.INTER_AREA)
-        ok, encoded = cv2.imencode(".jpg", image, [cv2.IMWRITE_JPEG_QUALITY, self.jpeg_quality])
+        # Optimize entropy coding without changing quantization or decoded pixels.
+        ok, encoded = cv2.imencode(".jpg", image, [
+            cv2.IMWRITE_JPEG_QUALITY, self.jpeg_quality, cv2.IMWRITE_JPEG_OPTIMIZE, 1,
+        ])
         if not ok:
             raise YoloError("Cannot encode frame")
-        headers = {"Content-Type": "image/jpeg"}
-        if self.api_key:
-            headers["Authorization"] = f"Bearer {self.api_key}"
-        request = urllib.request.Request(self.url, data=encoded.tobytes(), headers=headers, method="POST")
         started = time.monotonic()
-        try:
-            with urllib.request.urlopen(request, timeout=self.timeout) as response:
-                payload = json.loads(response.read(8 * 1024 * 1024))
-        except urllib.error.HTTPError as error:
-            error.close()
-            raise YoloError(f"HTTP {error.code}") from None
-        except (urllib.error.URLError, TimeoutError, OSError, ValueError) as error:
-            raise YoloError(type(error).__name__) from None
+        payload = self._post(encoded.tobytes())
         return self.parse(payload, 1 / scale, (time.monotonic() - started) * 1000)
 
     def parse(self, payload: dict, factor: float = 1.0, round_trip_ms: float = 0.0) -> Detection:

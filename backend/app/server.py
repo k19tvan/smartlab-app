@@ -287,6 +287,8 @@ def main():
                 history_stopped = False
         if camera is not None:
             camera.close()
+        if detector is not None:
+            detector.close()
         if server is not None:
             server.server_close()
         if history is not None and history_stopped:

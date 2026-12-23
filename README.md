@@ -81,6 +81,8 @@ Alternatively connect the host to OpenVPN with a route to the camera subnet; con
 
 `POST` the raw `image/jpeg` body with `Authorization: Bearer <key>`. The response contains `boxes[]` with `xyxy`, `confidence` and `class_id`, plus `count` and `inference_ms`. Core downsizes frames to 1280 px wide before sending and maps boxes back to the source resolution. If the API fails, video continues, the state becomes `degraded`, the count is `null` and calls are retried with back-off; the recorder is unaffected.
 
+The inference worker reuses a direct HTTP(S) connection when the server supports keep-alive. It opens a new connection after four idle seconds or a server close. Configured system proxies still use the standard URL opener. Failed POSTs are never replayed by the worker. Recovery uses a fresh camera frame. Optimized JPEG encoding retains the same resolution and quality setting. Compare `yolo_request_ms` with `inference_ms` in `/api/status` to distinguish total request time from reported model time. Unavailable counts remain null.
+
 ## HTTP routes
 
 Served through Nginx on 8080: `/`, `/api/status`, `/api/history[/meta|/rows|/export.csv]`, `/api/recordings`, `/recordings/<start>-<end>.mp4` (Range supported), `/stream.mjpg`, `/snapshot.jpg`. `/livez`, `/readyz` and `/metrics` exist on core:7474 only and return 404 through Nginx.
