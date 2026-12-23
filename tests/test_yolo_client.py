@@ -9,7 +9,7 @@ import cv2
 import numpy as np
 
 from app.config import Settings, camera_url
-from app.yolo_client import YoloClient, YoloError
+from app.yolo_client import YoloClient, YoloError, YoloTimeout
 
 RESPONSE = {"model": "YOLO26x", "width": 1280, "height": 720, "count": 2, "inference_ms": 150.0,
             "boxes": [{"xyxy": [10, 20, 110, 220], "confidence": 0.9, "class_id": 0},
@@ -123,6 +123,14 @@ class PersistentYolo(BaseHTTPRequestHandler):
             self.send_header("Connection", "close")
         self.send_header("Content-Length", str(len(data) + int(self.server.truncate)))
         self.end_headers()
+        if getattr(self.server, "trickle", False):
+            try:
+                for byte in data:
+                    self.wfile.write(bytes([byte]))
+                    time.sleep(0.02)
+            except OSError:
+                pass  # The deadline closes this connection.
+            return
         self.wfile.write(data)
 
 
@@ -147,6 +155,45 @@ class PersistentYoloTests(unittest.TestCase):
         optimized = np.frombuffer(self.server.received[0][2], dtype=np.uint8)
         self.assertLess(optimized.size, original.size)
         np.testing.assert_array_equal(cv2.imdecode(optimized, 1), cv2.imdecode(original, 1))
+
+    def test_trickling_response_hits_total_deadline_then_next_frame_recovers(self):
+        client = YoloClient(self.client.url, "secret", timeout=0.35)
+        self.addCleanup(client.close)
+        client.detect(self.frame)
+        self.server.trickle = True
+        start = time.monotonic()
+        with self.assertRaises(YoloTimeout):
+            client.detect(self.frame)
+        self.assertLess(time.monotonic() - start, 1.5)
+        self.assertEqual(client.timeouts, 1)
+        self.assertEqual(len(self.server.received), 2)
+        self.server.trickle = False
+        self.assertEqual(client.detect(self.frame).raw_count, 1)
+        self.assertNotEqual(self.server.received[1][0], self.server.received[2][0])
+        self.assertEqual(client.sent_quality, 60)
+        self.assertEqual(client.compact_requests, 1)
+
+    def test_congestion_preserves_geometry_and_restores_quality_after_fast_streak(self):
+        image = np.random.default_rng(5).integers(0, 256, (720, 1440, 3), dtype=np.uint8)
+        def send(seconds):
+            with patch.object(self.client, "_post", return_value=RESPONSE), patch(
+                    "app.yolo_client.time.monotonic", side_effect=[0, 0.02, 0.02 + seconds]):
+                return self.client.detect(image)
+
+        normal = send(1.5)
+        original = self.client.request_bytes
+        self.assertEqual(self.client.sent_quality, 85)
+        self.assertEqual(send(0.8).boxes, normal.boxes)
+        self.assertLess(self.client.request_bytes, original)
+        self.assertEqual(self.client.encode_ms, 20)
+        self.assertEqual(self.client.http_ms, 800)
+        send(1.1)  # Reset the streak.
+        for _ in range(self.client.recovery_samples):
+            send(0.9)
+            self.assertEqual(self.client.sent_quality, 60)
+        send(0.8)
+        self.assertEqual(self.client.sent_quality, 85)
+        self.assertEqual(self.client.request_bytes, original)
 
     def test_incomplete_response_is_not_replayed_or_used_as_a_detection(self):
         self.server.truncate = True

@@ -94,3 +94,21 @@ Record the row count and first and last timestamps. Compare them to the source s
 The YOLO response count, when present, must match the number of returned boxes before filtering for person class 0. A valid empty scene has count 0. Invalid output or a missing fresh result yields a null count. After three seconds without a usable inference result, the camera can still serve raw frames. A reconnect starts a new median and FPS window.
 
 Scrape the internal Core service at `/metrics`. Check `smartlab_camera_online`, `smartlab_frame_online` and `smartlab_inference_up` independently. The last metric requires an accepted fresh count. Compare `smartlab_yolo_request_ms` (last client call including JPEG encoding and network time) with `smartlab_inference_ms` (provider timing when available). Use `smartlab_inference_fps` for accepted output, and rates of `smartlab_inference_errors_total` and `smartlab_inference_dropped_total` for failed calls and discarded responses.
+
+## YOLO latency and recovery
+
+The live viewer accepts a result only while its source frame is younger than three seconds and belongs to the current camera session. Core caps the configured YOLO timeout at 2.4 seconds. On a direct HTTP(S) connection a watchdog limits the upload and response to the remaining time after connecting, even if the peer keeps sending partial data. An explicit system proxy uses the standard URL opener with a socket timeout. DNS resolution can take longer.
+
+After a timeout, Core closes the connection and picks the newest frame at the next allowed FPS slot. Repeated failures and HTTP 429 responses retain exponential backoff. Missing counts stay null. No failed POST is replayed.
+
+A timeout or a successful HTTP round trip of at least 1.25 seconds triggers more compact JPEG uploads on subsequent frames. Quality returns from 60 to the usual 85 after eight consecutive successful exchanges of at most one second each. Width, coordinate mapping, model settings and recorded video are unchanged. Compression can affect fine detail. Compare with labeled frames when measuring detection accuracy.
+
+Use the internal Core metrics to distinguish these cases.
+
+| Metric | Meaning |
+| --- | --- |
+| `smartlab_yolo_encode_ms`, `smartlab_yolo_request_bytes`, `smartlab_yolo_jpeg_quality` | Resize and encoding time, payload size and JPEG quality |
+| `smartlab_yolo_http_ms`, `smartlab_inference_ms` | Last HTTP exchange and model time on the published frame. Scrapes can cross frame boundaries |
+| `smartlab_yolo_timeouts_total`, `smartlab_yolo_compact_requests_total` | Cumulative timeouts and compact requests since Core started |
+
+For an incident, check the CSV for consecutive missing samples and compare the timestamps to the Core logs. A 15-second monitoring scrape can miss a shorter interruption.

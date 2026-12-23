@@ -12,7 +12,7 @@ import cv2
 import numpy as np
 
 from app.common import TIMEZONE
-from app.yolo_client import Detection, YoloError
+from app.yolo_client import Detection, YoloError, YoloTimeout
 from app.smoother import MovingMedian
 
 
@@ -62,6 +62,8 @@ def render_preview(frame: np.ndarray, detection: Detection | None, median_count:
 
 class LiveCamera:
     max_frame_age = 3.0
+    # Reserve 600 ms for frame acquisition, encoding and publishing.
+    request_budget = max_frame_age - 0.6
     backoff_base = 1.0
 
     def __init__(self, url: str, detector=None, inference_fps: float = 5):
@@ -191,6 +193,12 @@ class LiveCamera:
                 "inference_ms": round(frame.inference_ms, 1) if frame and frame.inference_ms is not None else None,
                 "inference_fps": fps, "inference_fps_limit": self.inference_fps,
                 "yolo_request_ms": self._request_ms,
+                "yolo_encode_ms": getattr(self.detector, "encode_ms", None),
+                "yolo_http_ms": getattr(self.detector, "http_ms", None),
+                "yolo_request_bytes": getattr(self.detector, "request_bytes", None),
+                "yolo_jpeg_quality": getattr(self.detector, "sent_quality", None),
+                "yolo_timeouts_total": getattr(self.detector, "timeouts", 0),
+                "yolo_compact_requests_total": getattr(self.detector, "compact_requests", 0),
                 "inference_errors_total": self._errors, "inference_dropped_total": self._dropped,
                 "inference_state": state, "median_window_seconds": 5,
                 "model": getattr(self.detector, "model", None),
@@ -252,8 +260,13 @@ class LiveCamera:
                     if self.published is not None and self.published.raw_count is not None:
                         self.published = None
                     self.condition.notify_all()
-                # Back off while the YOLO API is failing; RTSP viewing and recording continue.
-                next_run = time.monotonic() + min(30, self.backoff_base * 2 ** min(failures - 1, 5))
+                # A timeout has already consumed most of a frame lifetime. Try
+                # the newest frame at the next FPS slot. Keep backoff on 429,
+                # other failures and repeated timeouts. Never replay a POST.
+                delay = min(30, self.backoff_base * 2 ** min(failures - 1, 5))
+                if isinstance(error, YoloTimeout) and failures == 1:
+                    delay = 0
+                next_run = max(started + 1 / self.inference_fps, time.monotonic() + delay)
                 if failures == 1 or failures % 10 == 0:
                     detail = error if isinstance(error, YoloError) else type(error).__name__
                     print(f"YOLO API call failed ({failures}): {detail}", flush=True)
