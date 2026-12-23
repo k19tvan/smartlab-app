@@ -49,6 +49,12 @@ def metrics_text(status: dict, history=None, recording_root=None) -> bytes:
         ("smartlab_inference_up", int(status["inference_state"] == "running"
                                        and status["online"] and status["raw_count"] is not None)),
         ("smartlab_yolo_request_ms", number(status["yolo_request_ms"])),
+        ("smartlab_yolo_encode_ms", number(status.get("yolo_encode_ms"))),
+        ("smartlab_yolo_http_ms", number(status.get("yolo_http_ms"))),
+        ("smartlab_yolo_request_bytes", number(status.get("yolo_request_bytes"))),
+        ("smartlab_yolo_jpeg_quality", number(status.get("yolo_jpeg_quality"))),
+        ("smartlab_yolo_timeouts_total", status.get("yolo_timeouts_total", 0)),
+        ("smartlab_yolo_compact_requests_total", status.get("yolo_compact_requests_total", 0)),
         ("smartlab_inference_errors_total", status["inference_errors_total"]),
         ("smartlab_inference_dropped_total", status["inference_dropped_total"]),
         ("smartlab_inference_fps", number(status["inference_fps"])),
@@ -255,7 +261,8 @@ def main():
     settings = Settings.from_env()
     detector = None
     if settings.yolo_url:
-        detector = YoloClient(settings.yolo_url, settings.yolo_key, settings.yolo_timeout)
+        detector = YoloClient(settings.yolo_url, settings.yolo_key,
+                              min(settings.yolo_timeout, LiveCamera.request_budget))
     else:
         print("YOLO_API_URL is empty; running as a raw camera viewer", flush=True)
     camera = history = recorder = server = None

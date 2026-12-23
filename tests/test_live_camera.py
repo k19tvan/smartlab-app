@@ -14,7 +14,7 @@ from unittest.mock import Mock, patch
 import cv2
 import numpy as np
 
-from app.yolo_client import Detection, PersonBox, YoloError
+from app.yolo_client import Detection, PersonBox, YoloError, YoloTimeout
 from app.live_camera import LiveCamera, render_preview
 from app.server import ViewerServer, metrics_text
 
@@ -148,6 +148,39 @@ class LiveCameraTests(unittest.TestCase):
         self.assertIn("degraded", seen)
         self.assertEqual(source.inference_state, "running")
         self.assertNotIn("secret", log.getvalue())
+
+    def test_first_timeout_uses_latest_frame_but_repeated_failures_back_off(self):
+        source = camera()
+        image = np.zeros((120, 160, 3), np.uint8)
+        source.publish(source.receive(image), detection(3))
+        source.receive(image)
+        start = source.latest.captured_at
+        seen = []
+        waits = []
+
+        def attempt(frame):
+            seen.append(int(frame[0, 0, 0]))
+            if len(seen) == 3:
+                source.stop.set()
+                return detection(0)
+            clock.return_value += source.request_budget
+            source.receive(image + len(seen))
+            raise YoloTimeout("TimeoutError")
+
+        def advance(delay):
+            waits.append(delay)
+            clock.return_value += delay
+            if delay:
+                source.receive(image + 5)
+
+        source.detector.detect.side_effect = attempt
+        with patch('app.live_camera.time.monotonic', return_value=start) as clock, \
+                patch.object(source.stop, "wait", side_effect=advance):
+            source._infer()
+            self.assertEqual(waits, [0, 0, 2])
+            self.assertEqual(seen, [0, 1, 5])
+            self.assertEqual(source.status()["raw_count"], 0)
+            self.assertEqual(source.status()["inference_errors_total"], 2)
 
     def test_degraded_state_keeps_raw_video_without_counts(self):
         source = camera()
