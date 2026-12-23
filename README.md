@@ -1,169 +1,172 @@
-# smartlab-app
+![SmartLab App · Camera, nhận diện người và lịch sử hiện diện](.github/assets/cover.png)
 
-Camera RTSP monitoring for the SmartLab room: live view, YOLO people counting through an HTTP API, occupancy history and 72-hour video playback.
+<p align="center">
+  <a href="https://github.com/k19tvan/smartlab-app/actions/workflows/ci.yml"><img src="https://github.com/k19tvan/smartlab-app/actions/workflows/ci.yml/badge.svg?branch=main" alt="Kiểm thử ứng dụng trên main"></a>
+  <a href="#quickstart">Chạy thử</a> ·
+  <a href="#flow">Kiến trúc</a> ·
+  <a href="#api">API</a> ·
+  <a href="#test">Kiểm thử</a> ·
+  <a href="docs/operations.md">Vận hành ↗</a>
+</p>
 
-```
-smartlab-app/
-├── relay (compose) # MediaMTX: the only client of the camera; core and recorder read rtsp://relay:8554/cam
-├── frontend/      # HTML/CSS/JS + Nginx (port 8080), proxies the API to core
-├── backend/       # core: RTSP capture, YOLO API client, MJPEG/HTTP API, SQLite history (port 7474)
-├── recorder/      # FFmpeg ~30 s MP4 clips, 72-hour retention (own RTSP connection)
-├── ops/           # backup.sh, restore-check.sh, smoke.sh
-├── tests/         # unit tests
-├── .github/workflows/
-├── .env.example
-├── .dockerignore
-└── docker-compose.yaml
-```
+# SmartLab App
 
-## Run locally
+Ứng dụng web giám sát số người trong phòng từ camera RTSP. **Core** gửi ảnh tới API YOLO, lưu lịch sử theo giây và phục vụ nhiều trình duyệt từ cùng một luồng. **Recorder** ghi video độc lập để người dùng xem lại thời điểm xuất hiện đỉnh trên biểu đồ.
+
+[![Camera trực tiếp trên giao diện SmartLab với bảy khung nhận diện](.github/assets/camera.jpg)](.github/assets/camera.jpg)
+
+| [Phân tích hiện diện · mở toàn màn hình](.github/assets/analytics.png) | [Xem lại · mở toàn màn hình](.github/assets/playback.jpg) |
+| :---: | :---: |
+| [![Biểu đồ hiện diện trong 24 giờ](.github/assets/trend.png)](.github/assets/analytics.png) | [![Trình phát video và thanh chọn thời điểm](.github/assets/playback.jpg)](.github/assets/playback.jpg) |
+| Chọn khoảng thời gian, đọc xu hướng và xuất CSV. | Chọn thời điểm để đối chiếu với video đã ghi. |
+
+<sub>Ảnh chụp từ giao diện SmartLab. YOLO26x phát hiện 7 người trong cảnh phòng lab do AI tạo. Lịch sử, video phát lại và chỉ số vận hành dùng dữ liệu mô phỏng. Các ảnh này không chứa hình người từ camera thật.</sub>
+
+<a id="quickstart"></a>
+## Chạy thử bằng Docker Compose
+
+Cần Git, Python 3.11 trở lên và Docker với Compose v2 hỗ trợ `!override`. Chạy các lệnh từ thư mục gốc của repo.
 
 ```bash
-cp .env.example .env      # fill in CAMERA_RTSP_URL, YOLO_API_URL, YOLO_API_KEY
+git clone https://github.com/k19tvan/smartlab-app.git
+cd smartlab-app
+```
+
+### A. Kiểm tra tích hợp khi chưa có camera
+
+```bash
+python3 ops/compose_check.py . --config-only
+python3 ops/compose_check.py .
+```
+
+[Chương trình kiểm tra](ops/compose_check.py) lấy mã từ commit `HEAD`, tạo một project Compose tạm, phát hình thử bằng FFmpeg và dùng API YOLO giả lập. Chương trình tự dọn môi trường khi kết thúc. Muốn xem Web liên tục trên trình duyệt, dùng cách B.
+
+### B. Chạy giao diện với camera và YOLO
+
+Máy Docker cần có đường mạng tới camera và API suy luận. Chuẩn bị [cấu hình mẫu](.env.example) rồi điền các giá trị thật trong `.env` trên máy triển khai.
+
+```bash
+test -e .env || cp .env.example .env
+```
+
+| Biến | Cách cấu hình |
+| --- | --- |
+| `CAMERA_RTSP_URL` | URL RTSP đầy đủ của luồng được phép sử dụng. MediaMTX kết nối qua TCP |
+| `YOLO_API_URL` | URL đầy đủ của endpoint nhận JPEG, ví dụ `https://inference.example.org/v1/detect` |
+| `YOLO_API_KEY` | Khóa Bearer do dịch vụ suy luận cấp |
+| `YOLO_API_TIMEOUT` | Thời gian chờ mỗi lần gọi, mặc định 2 giây |
+| `INFERENCE_FPS` | Trần số ảnh gửi đi mỗi giây, mặc định 2, lớn hơn 0 và tối đa 10 |
+
+> [!IMPORTANT]
+> [Compose](docker-compose.yaml) xuất bản cổng `8080` trên các giao diện mạng của host. Khi chỉ xem trên máy cá nhân, đổi ánh xạ thành `127.0.0.1:8080:8080` trước khi khởi động. Nếu cần chia sẻ, giới hạn mạng và đặt lớp xác thực trước Web. Giữ `.env` cùng thông tin camera ngoài Git.
+
+```bash
 docker compose config --quiet
 docker compose up -d --build
 docker compose ps
-docker compose logs --tail=60 core recorder
-pip install -r backend/requirements.txt
-ops/smoke.sh              # requires curl and Python with OpenCV
+curl -fsS http://127.0.0.1:8080/api/status
 ```
 
-Open http://localhost:8080. A clip appears about 30 s after the recorder starts. Only the relay needs the camera credentials. The Recorder uses FFmpeg with ffconcat file options (the system FFmpeg 4.4 build failed this check, FFmpeg 9 worked). Both readers and cleanup use the clip end time with a 72-hour cutoff. At 1 Mbit/s, 72 hours of video require about 32.4 GB plus overhead and free space. SQLite history has separate, unlimited retention.
+Mở [SmartLab trên máy chạy Docker](http://127.0.0.1:8080/). Kiểm tra hình đang chuyển động, số đếm và clip đầu tiên sau khi Recorder hoàn tất một đoạn khoảng 30 giây. Dừng bằng `docker compose down` để giữ các volume dữ liệu.
 
-For monitoring, `smartlab_recording_clips` counts completed clips in the mounted archive and `smartlab_last_clip_age_seconds` measures time since the latest clip ended. It is NaN without a clip. Only enable recording alerts on deployments with a mounted archive.
+<a id="flow"></a>
+## Một luồng camera phục vụ nhiều người xem
 
-The smoke check requires a fresh, advancing frame counter, a decodable JPEG, a valid YOLO count (including zero) and private probes. Run `ops/smoke.sh http://127.0.0.1:8080 --require-recordings` after the first clip when testing the recorder. Omit the flag for the Web/Core-only smoke cluster. The reported FPS is a short sample of published frames.
-
-## Check history across a Web rollout
-
-Use Python 3.11+ with the backend requirements installed. Run from the repository root on a machine with access to Web. The standalone check reads the latest 60 seconds ending at the last completed clip. Use the actual URL and a new baseline path for each rollout.
-
-```bash
-python ops/check_continuity.py check http://localhost:8080 --seconds 60
-python ops/check_continuity.py before https://smartlab.lab.test --ca ca.pem --namespace smartlab-prod --baseline before.json
-# After the approved Web rollout has returned to Stable
-python ops/check_continuity.py after https://smartlab.lab.test --ca ca.pem --namespace smartlab-prod --baseline before.json
+```mermaid
+flowchart LR
+  C["Camera RTSP"] --> R["MediaMTX"]
+  R --> B["Core · Python và OpenCV"]
+  R --> F["Recorder · FFmpeg"]
+  B -->|JPEG| Y["API YOLO"]
+  Y -->|JSON| B
+  B --> S[("SQLite")]
+  F --> V[("MP4")]
+  V -->|Chỉ đọc| B
+  B -->|HTTP · 7474| W["Web · Nginx"]
+  W -->|8080| U["Trình duyệt"]
 ```
 
-Omit `--ca` when the host certificate is trusted by the OS. For a cluster, verify the current kubectl context first. With `--namespace` the tool reads Pod UIDs, container IDs, restart counts and image IDs for Core and Recorder. Omit it on both calls for a Web-only check without Kubernetes access. Keep evidence files outside source control.
+| Thành phần | Trách nhiệm |
+| --- | --- |
+| [Web](frontend/) | HTML, CSS, JavaScript và ECharts. Nginx phục vụ giao diện, chuyển tiếp API, MJPEG và MP4 |
+| [Relay](docker-compose.yaml) | MediaMTX duy trì một phiên tới camera. Core và Recorder đọc từ `rtsp://relay:8554/cam` |
+| [Core](backend/app/) | Đọc khung hình, gọi YOLO, vẽ khung, tính trung vị 5 giây và ghi mẫu lịch sử mỗi giây |
+| [Recorder](recorder/) | FFmpeg ghi MP4 thành từng đoạn khoảng 30 giây, dọn theo thời điểm kết thúc clip |
+| [Backup](backup/) | Image cho tác vụ sao lưu định kỳ trên cụm. Khi chạy cục bộ, dùng [script sao lưu](ops/backup.sh) |
 
-The tool expects a healthy live feed and a running detector. It decodes a snapshot, compares live history rows with CSV and chart totals, checks clip coverage at one-second intervals and tests HTTP 206/416 for MP4 ranges. It reports missing seconds separately from recorded seconds without valid inference. A zero count is valid. The baseline contains operational metadata only. The after check waits for a completed clip covering its start, then rechecks the entire interval including the baseline (maximum two hours). Exit code 1 indicates a failed check. Review the JSON and stderr together. Range checks do not verify decoding of every video frame. Use the GitOps rollout observer for traffic weights, revisions and latency.
+**Dung lượng.** Volume `history` chứa `/data/history/history.sqlite3`. Lịch sử hiện chưa có hạn xóa tự động. Volume `recordings` chứa video trong `/data/recordings`, giữ 72 giờ. Ở tốc độ trung bình 1 Mbit/s, phần video cần khoảng 32,4 GB, chưa gồm chi phí lưu trữ phụ và dung lượng dự phòng.
 
-History sampling runs independently of SQLite commits. An in-memory queue holds up to 120 actual samples including the current transaction. A slow writer commits queued observations and their aggregates in batches. If full, new samples are dropped and counted. A process crash can lose uncommitted samples. Inspect `pending_samples` and `dropped_samples` in `/api/history/meta` or the internal metrics `smartlab_history_pending_samples` and `smartlab_history_dropped_samples_total`. The counters reset on restart. Missing observations are never backfilled with inferred values.
+<a id="api"></a>
+## Hợp đồng API
 
-## Configuration (`.env`, never committed)
+### Từ Core đến dịch vụ suy luận
 
-| Variable | Used by | Meaning |
-|---|---|---|
-| `CAMERA_RTSP_URL` | relay | RTSP URL, credentials included |
-| `YOLO_API_URL` | core | e.g. `http://192.168.20.150:7474/v1/detect` |
-| `YOLO_API_KEY` | core | Bearer key for the YOLO API |
-| `YOLO_API_TIMEOUT` | core | Seconds to wait per call (default 2) |
-| `INFERENCE_FPS` | core | Max frames/s sent to YOLO, `0 < n <= 10` (default 2) |
-| `DATABASE_PATH` | core, backup | Absolute SQLite history path. Both default to `/data/history/history.sqlite3` |
-| `RECORDING_PATH` | core, recorder | Set in `docker-compose.yaml` to `/data/recordings` |
+[Trình khách YOLO](backend/app/yolo_client.py) gửi `POST` với `Content-Type: image/jpeg` và `Authorization: Bearer <key>`. Body chứa trực tiếp các byte JPEG. Core thu nhỏ ảnh có chiều rộng trên 1.280 px rồi ánh xạ tọa độ kết quả về ảnh gốc.
 
-## Camera access
-
-The camera accepts one RTSP client at a time (a second one gets `453 Not Enough Bandwidth`), so the `relay` service is the only one that connects to `CAMERA_RTSP_URL`; core and recorder read from the relay.
-
-The Docker host must be able to reach the camera. If it can't (for example a VM outside the camera LAN), forward the port through a machine that can, then point `.env` at the host's Docker gateway:
-
-```bash
-ssh -N -L 0.0.0.0:8554:<camera-ip>:554 <user>@<lan-host> &
-# .env
-CAMERA_RTSP_URL=rtsp://<user>:<password>@172.17.0.1:8554/Streaming/Channels/1
+```json
+{
+  "boxes": [
+    {"xyxy": [120, 85, 288, 462], "confidence": 0.94, "class_id": 0}
+  ],
+  "count": 1,
+  "inference_ms": 18.6
+}
 ```
 
-Alternatively connect the host to OpenVPN with a route to the camera subnet; containers reach it through the host's NAT.
+Nếu có `count`, giá trị này phải bằng tổng số phần tử trong `boxes` trước khi lọc. Core chỉ giữ lớp người `class_id = 0`. Khi gặp lỗi, worker đợi và thử lại bằng khung hình mới. Sau 3 giây thiếu kết quả hợp lệ, Web vẫn có thể hiển thị hình gốc ở trạng thái `degraded`.
 
-## YOLO API contract
+| Kết quả | Ý nghĩa khi phân tích |
+| --- | --- |
+| `0` | Mẫu hợp lệ, mô hình không phát hiện người |
+| `null` | Thiếu số đếm hợp lệ, cần kiểm tra camera và YOLO |
+| Thiếu hẳn bản ghi | Kiểm tra tiến trình Core, SQLite và hàng đợi ghi |
 
-`POST` the raw `image/jpeg` body with `Authorization: Bearer <key>`. The response contains `boxes[]` with `xyxy`, `confidence` and `class_id`, plus `count` and `inference_ms`. Core downsizes frames to 1280 px wide before sending and maps boxes back to the source resolution. If the API fails, video continues, the state becomes `degraded`, the count is `null` and calls are retried with back-off; the recorder is unaffected.
+### Từ trình duyệt đến Web
 
-The inference worker reuses a direct HTTP(S) connection when the server supports keep-alive. It opens a new connection after four idle seconds or a server close. Configured system proxies still use the standard URL opener. Failed POSTs are never replayed by the worker. Recovery uses a fresh camera frame. Optimized JPEG encoding retains the same resolution and quality setting. Compare `yolo_request_ms` with `inference_ms` in `/api/status` to distinguish total request time from reported model time. Unavailable counts remain null.
+| GET | Dữ liệu trả về |
+| --- | --- |
+| `/healthz` · `/api/status` | Kiểm tra Web và đọc trạng thái camera, suy luận, ghi lịch sử |
+| `/stream.mjpg` · `/snapshot.jpg` | Luồng xem trực tiếp hoặc một khung hình |
+| `/api/history/meta` · `/api/history` | Phạm vi dữ liệu và chuỗi tổng hợp để vẽ biểu đồ |
+| `/api/history/rows` · `/api/history/export.csv` | Bản ghi phân trang và tệp CSV |
+| `/api/recordings` | Danh sách đoạn video dạng `[startMs, endMs]` |
+| `/recordings/<start>-<end>.mp4` | Tệp MP4 hỗ trợ HTTP Range, trả `206` với khoảng hợp lệ và `416` khi vượt cuối tệp |
 
-## HTTP routes
-
-Served through Nginx on 8080: `/`, `/api/status`, `/api/history[/meta|/rows|/export.csv]`, `/api/recordings`, `/recordings/<start>-<end>.mp4` (Range supported), `/stream.mjpg`, `/snapshot.jpg`. `/livez`, `/readyz` and `/metrics` exist on core:7474 only and return 404 through Nginx.
-
-## Tests
+Lịch sử dùng Unix timestamp theo **giây**, lấy từ `start` đến trước `end`. Chỉ mục và tên tệp video dùng **mili giây**. Ví dụ lấy 10 phút gần nhất trên Bash.
 
 ```bash
-pip install -r backend/requirements.txt
+base=http://127.0.0.1:8080
+end=$(date +%s)
+curl -fsS "$base/api/history?start=$((end-600))&end=$end&max_points=120"
+curl -fsS "$base/api/recordings"
+```
+
+Core dành riêng `/livez`, `/readyz` và `/metrics` cho mạng nội bộ. Nginx trả `404` cho các đường dẫn này.
+
+<a id="test"></a>
+## Kiểm thử và chẩn đoán
+
+Dùng Python 3.11+, Node.js 22 và Bash. Hai lệnh cuối cần Web đang chạy, `curl`, YOLO hoạt động và ít nhất 60 giây video đã ghi xong.
+
+```bash
+python3 -m venv .venv
+source .venv/bin/activate
+python -m pip install -r backend/requirements.txt
 PYTHONPATH=backend python -m unittest discover -s tests -v
+node --test tests/test_playback.js
+bash tests/test-release-config.sh
+
+ops/smoke.sh http://127.0.0.1:8080 --require-recordings
+python ops/check_continuity.py check http://127.0.0.1:8080 --seconds 60
 ```
 
-## Staging releases
+- **Camera báo 453.** Kiểm tra có tiến trình nào khác đang đọc trực tiếp từ camera giới hạn một phiên hay không.
+- **Hình vẫn chạy nhưng số đếm mất.** So sánh `yolo_request_ms` với `inference_ms` để tách thời gian mã hóa và truyền ảnh khỏi thời gian xử lý mô hình.
+- **Biểu đồ có khoảng trống.** Xem `pending_samples` và `dropped_samples` trong `/api/history/meta`. Hàng đợi giữ tối đa 120 mẫu, mất phần chưa commit nếu tiến trình dừng đột ngột. Hệ thống giữ nguyên khoảng trống.
+- **Thiếu clip.** Kiểm tra trạng thái Recorder, quyền ghi, dung lượng và tuổi clip cuối qua `smartlab_last_clip_age_seconds`.
 
-The publisher validates all image digests before pushing. Each changed service
-gets its own GitOps branch named `release/staging-<commit>-<service>` from the
-same main commit. The GitOps workflow opens a separate Staging PR for each one.
-Review and roll back each service independently. A retry leaves an existing
-branch untouched. It checks that only the expected service image changed
-since the branch split from `main` and stops on unexpected changes.
+## Phát hành độc lập từng dịch vụ
 
-### Recover a staging branch without a PR
+[GitHub Actions](.github/workflows/ci.yml) kiểm thử, build image và chạy Compose. Trên `main`, CI dùng AWS OIDC để đẩy image của dịch vụ thay đổi lên Amazon ECR. Mỗi digest mới có một PR Staging riêng trong [smartlab-gitops](https://github.com/k19tvan/smartlab-gitops) (cần quyền truy cập). Production nhận lại digest đã kiểm chứng.
 
-In GitHub App mode the publisher verifies the remote commit and opens a PR
-for the exact service branch. Retrying a verified branch with no PR repairs
-an interrupted release. A closed PR or an unexpected commit stops the retry.
-The legacy deploy key can only push branches. If it warns that a branch already
-exists, inspect the open and closed PRs in `smartlab-gitops` before recovery.
-
-1. Inspect the branch diff and confirm the expected single staging digest.
-2. In GitOps Actions, find **Validate staging charts** for the branch push
-   at its current commit. Fix any reported error and rerun the failed jobs.
-   For deploy-key pushes the GitOps `propose` job runs only on push.
-3. If no push run exists, open a PR from the verified branch into `main`
-   and check the validation results before merging. Never force-push a retry.
-
-### Migrate the publisher to a GitHub App
-
-Merge the GitOps workflow that validates one service per branch first. In
-`smartlab-app`, the publisher runs only on `main` after tests, builds and
-Compose checks pass. The installation token pushes the branch and opens
-the PR. The GitOps workflow independently validates the change.
-
-1. Give a dedicated GitHub App **Contents** and **Pull requests** read and write
-   access plus the required metadata access. Install it only on
-   `k19tvan/smartlab-gitops`. Review and approve both permissions on existing
-   installations before activating the new publisher.
-2. In **smartlab-app → Settings → Secrets and variables → Actions**, set
-   repository variables `GITOPS_REPOSITORY=k19tvan/smartlab-gitops`,
-   `AWS_ACCOUNT_ID=735750518195` and `AWS_REGION=ap-southeast-2`. These are
-   the defaults for existing installations. CI rejects other destinations.
-   Keep the existing `AWS_RELEASE_ROLE_ARN` for AWS OIDC.
-3. Store the App's PEM private key as the repository secret
-   `GITOPS_APP_PRIVATE_KEY`. Set the repository variable
-   `GITOPS_APP_CLIENT_ID` to its client ID **last** to enable the App.
-   With no client ID, the workflow continues to use `GITOPS_DEPLOY_KEY`.
-   With a client ID, missing credentials or an App failure stop the release.
-4. Verify the next changed service creates one release branch, a passing
-   GitOps validation run and a single-service PR. An unchanged digest is
-   skipped. After verification remove the legacy deploy key from GitOps and
-   its secret from App. To revert during migration while both keys are
-   available, explicitly unset `GITOPS_APP_CLIENT_ID`.
-
-The [installation token action](https://github.com/actions/create-github-app-token/tree/v3.5.0)
-requests `contents: write` and `pull-requests: write` for the validated GitOps repository and revokes
-the short-lived token at job cleanup. [Checkout](https://github.com/actions/checkout/tree/v7.0.1)
-manages the Git credentials for the push. Never store an installation token
-as a repository secret.
-
-## SQLite backup and verification
-
-Run on a host with read access to the history volume. Keep the checksum with the backup in trusted storage. Verify the downloaded pair in isolation before any recovery. This command never overwrites the live database.
-
-```bash
-DATABASE_PATH=/data/history/history.sqlite3 ops/backup.sh /backup
-ops/restore-check.sh /download/history-YYYYMMDDTHHMMSSZ.sqlite3
-```
-
-Record the row count and first and last timestamps. Compare them to the source snapshot and a known sample. A checksum checks file integrity only. Keep the checksum protected from modification.
-
-## Camera monitoring
-
-The YOLO response count, when present, must match the number of returned boxes before filtering for person class 0. A valid empty scene has count 0. Invalid output or a missing fresh result yields a null count. After three seconds without a usable inference result, the camera can still serve raw frames. A reconnect starts a new median and FPS window.
-
-Scrape the internal Core service at `/metrics`. Check `smartlab_camera_online`, `smartlab_frame_online` and `smartlab_inference_up` independently. The last metric requires an accepted fresh count. Compare `smartlab_yolo_request_ms` (last client call including JPEG encoding and network time) with `smartlab_inference_ms` (provider timing when available). Use `smartlab_inference_fps` for accepted output, and rates of `smartlab_inference_errors_total` and `smartlab_inference_dropped_total` for failed calls and discarded responses.
+[Tổng quan SmartLab](https://github.com/k19tvan/SmartLab) · [Kiểm tra khi phát hành, khôi phục nhánh và sao lưu SQLite](docs/operations.md) · [Bộ kiểm thử](tests/)
