@@ -2,8 +2,10 @@ import json
 import threading
 import time
 import unittest
-from http.server import BaseHTTPRequestHandler, HTTPServer
+from http.server import BaseHTTPRequestHandler, HTTPServer, ThreadingHTTPServer
+from unittest.mock import patch
 
+import cv2
 import numpy as np
 
 from app.config import Settings, camera_url
@@ -71,6 +73,18 @@ class YoloClientTests(unittest.TestCase):
             YoloClient(self.url, "secret", timeout=3).detect(self.frame)
         self.assertNotIn("secret", str(error.exception))
 
+    def test_explicit_proxy_route_uses_system_opener(self):
+        with patch("urllib.request.getproxies", return_value={"http": "http://proxy.invalid"}), \
+             patch("urllib.request.proxy_bypass", return_value=False), \
+             patch("urllib.request.urlopen") as send:
+            response = send.return_value.__enter__.return_value
+            response.status, response.length = 200, 0
+            response.read.return_value = json.dumps(RESPONSE).encode()
+            client = YoloClient(self.url, "secret")
+            self.assertEqual(client.detect(self.frame).raw_count, 1)
+            send.assert_called_once()
+            self.assertEqual(send.call_args.args[0].full_url, self.url)
+
     def test_empty_room_is_a_valid_zero_and_malformed_payload_is_rejected(self):
         client = YoloClient(self.url, "secret")
         self.assertEqual(client.parse({"boxes": []}).raw_count, 0)
@@ -91,13 +105,73 @@ class YoloClientTests(unittest.TestCase):
                 client.parse({"count": 1, "boxes": [item]})
 
 
+class PersistentYolo(BaseHTTPRequestHandler):
+    protocol_version = "HTTP/1.1"
+
+    def log_message(self, *_):
+        pass
+
+    def do_POST(self):
+        body = self.rfile.read(int(self.headers["Content-Length"]))
+        self.server.received.append((self.client_address, self.path, body))
+        if self.path != "/v1/detect?lab=1" or self.headers.get("Authorization") != "Bearer secret":
+            self.send_error(401)
+            return
+        data = json.dumps(RESPONSE).encode()
+        self.send_response(200)
+        if self.server.truncate:
+            self.send_header("Connection", "close")
+        self.send_header("Content-Length", str(len(data) + int(self.server.truncate)))
+        self.end_headers()
+        self.wfile.write(data)
+
+
+class PersistentYoloTests(unittest.TestCase):
+    def setUp(self):
+        self.server = ThreadingHTTPServer(("127.0.0.1", 0), PersistentYolo)
+        self.server.received = []
+        self.server.truncate = False
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+        self.addCleanup(self.server.server_close)
+        self.addCleanup(self.server.shutdown)
+        self.client = YoloClient(f"http://127.0.0.1:{self.server.server_port}/v1/detect?lab=1", "secret")
+        self.addCleanup(self.client.close)
+        self.frame = np.zeros((480, 640, 3), dtype=np.uint8)
+        cv2.rectangle(self.frame, (32, 20), (275, 330), (150, 220, 5), -1)
+
+    def test_reuses_http_connection_without_changing_decoded_pixels(self):
+        for _ in range(3):
+            self.assertEqual(self.client.detect(self.frame).raw_count, 1)
+        self.assertEqual(len({peer for peer, _, _ in self.server.received}), 1)
+        _, original = cv2.imencode(".jpg", self.frame, [cv2.IMWRITE_JPEG_QUALITY, 85])
+        optimized = np.frombuffer(self.server.received[0][2], dtype=np.uint8)
+        self.assertLess(optimized.size, original.size)
+        np.testing.assert_array_equal(cv2.imdecode(optimized, 1), cv2.imdecode(original, 1))
+
+    def test_incomplete_response_is_not_replayed_or_used_as_a_detection(self):
+        self.server.truncate = True
+        with self.assertRaises(YoloError):
+            self.client.detect(self.frame)
+        self.assertEqual(len(self.server.received), 1)
+        self.server.truncate = False
+        self.assertEqual(self.client.detect(self.frame).raw_count, 1)
+        self.assertEqual(len({peer for peer, _, _ in self.server.received}), 2)
+
+    def test_idle_connection_is_replaced_and_close_is_idempotent(self):
+        self.client.detect(self.frame)
+        self.client._last_response -= 5
+        self.client.detect(self.frame)
+        self.assertEqual(len({peer for peer, _, _ in self.server.received}), 2)
+        self.client.close()
+        self.client.close()
+
+
 class ConfigTests(unittest.TestCase):
     def test_rtsp_url_is_required_and_settings_come_from_env(self):
         with self.assertRaises(ValueError):
             camera_url("http://camera")
         env = {"CAMERA_RTSP_URL": "rtsp://u:p@host/1", "YOLO_API_URL": "http://y/v1/detect",
                "YOLO_API_KEY": "k", "INFERENCE_FPS": "3"}
-        from unittest.mock import patch
         with patch.dict("os.environ", env, clear=True):
             settings = Settings.from_env()
         self.assertEqual(settings.port, 7474)
